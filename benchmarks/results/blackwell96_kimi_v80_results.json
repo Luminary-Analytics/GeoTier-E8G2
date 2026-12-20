@@ -1,0 +1,877 @@
+{
+  "model": "/root/models/Kimi-K3.1-Pro-E8G2-00001-of-00016.gguf",
+  "results": [
+    {
+      "label": "v71_control_pread",
+      "config": {
+        "label": "v71_control_pread",
+        "t1_mib": 61440,
+        "t2_mib": 139264,
+        "n_max": 8,
+        "p_cold": 0.6,
+        "p_shared": 0.95,
+        "p_vram": 0.0,
+        "p_ram": 0.0,
+        "min_k": 4,
+        "iouring": 0,
+        "async_init": 0,
+        "chunk_mib": 139264,
+        "manifest": ""
+      },
+      "load_s": 35.22,
+      "vram_mib": 91569,
+      "turn1_tok_s": 4.455,
+      "agg_tok_s": 5.619,
+      "warm_tok_s": 5.503,
+      "peak_tok_s": 10.211,
+      "total_tokens": 368,
+      "direct_io_gib": 1009.65,
+      "direct_io_gib_per_tok": 2.744,
+      "draft_acc": 323,
+      "draft_n": 382,
+      "stats": {
+        "tier2_init": "136.00 GiB (69632 x 2048 KiB pinned-zero-copy slots, 1 chunks x 139264 MiB, sync, policy=crf_admit, half_life=512.0)",
+        "small": {
+          "hits": 53075,
+          "misses": 35176,
+          "cpu_misses": 0,
+          "hit_rate_pct": 60.14,
+          "uploaded_mib": 285667.59
+        },
+        "large": {
+          "hits": 500,
+          "misses": 7278,
+          "cpu_misses": 0,
+          "hit_rate_pct": 6.43,
+          "uploaded_mib": 59105.32
+        },
+        "direct_io_mib": 1033883.12,
+        "tier2_ram": {
+          "cap_gib": 136.0,
+          "policy": "crf_admit",
+          "hits": 318589,
+          "misses": 888373,
+          "hit_rate_pct": 26.4,
+          "bypasses": 189331,
+          "ram_served_mib": 291411.69,
+          "nvme_miss_mib": 1033883.12
+        },
+        "cache_consensus": {
+          "core": 329075,
+          "core_pct": 46.67,
+          "batch_rescued": 107820,
+          "batch_pct": 15.29,
+          "vram_rescued": 0,
+          "vram_pct": 0.0,
+          "ram_rescued": 0,
+          "ram_pct": 0.0,
+          "pruned": 268193,
+          "pruned_pct": 38.04
+        },
+        "iouring": {
+          "uring_ok": 0,
+          "qd": 64,
+          "uring_ops": 0,
+          "direct_ram_reads": 777141
+        }
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pred_n": 48,
+          "pred_ms": 10550.75,
+          "decode_tok_s": 4.455,
+          "draft_n": 40,
+          "draft_acc": 27,
+          "wall_s": 18.11,
+          "text_sample": "    dist = {start: 0}\n    heap = [(0, start)]\n    while heap:\n        d, u = heapq.heappop... # complete\n```\n\nReturn only code, no explanations.\n```\n\n**Expected"
+        },
+        {
+          "id": "code_edit_short",
+          "pred_n": 64,
+          "pred_ms": 12281.54,
+          "decode_tok_s": 5.13,
+          "draft_n": 79,
+          "draft_acc": 57,
+          "wall_s": 24.89,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pred_n": 64,
+          "pred_ms": 10118.39,
+          "decode_tok_s": 6.226,
+          "draft_n": 69,
+          "draft_acc": 59,
+          "wall_s": 23.59,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 9285.43,
+          "decode_tok_s": 6.785,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 21.34,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pred_n": 64,
+          "pred_ms": 17089.71,
+          "decode_tok_s": 3.686,
+          "draft_n": 72,
+          "draft_acc": 58,
+          "wall_s": 28.51,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 6169.91,
+          "decode_tok_s": 10.211,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 18.9,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        }
+      ]
+    },
+    {
+      "label": "v80_iouring_async_save",
+      "config": {
+        "label": "v80_iouring_async_save",
+        "t1_mib": 61440,
+        "t2_mib": 139264,
+        "n_max": 8,
+        "p_cold": 0.6,
+        "p_shared": 0.95,
+        "p_vram": 0.0,
+        "p_ram": 0.0,
+        "min_k": 4,
+        "iouring": 1,
+        "async_init": 1,
+        "chunk_mib": 4096,
+        "manifest": "/root/geotier/kimi_v80.hotpin"
+      },
+      "load_s": 30.2,
+      "vram_mib": 91569,
+      "turn1_tok_s": 4.61,
+      "agg_tok_s": 6.15,
+      "warm_tok_s": 7.734,
+      "peak_tok_s": 11.138,
+      "total_tokens": 368,
+      "direct_io_gib": 1009.65,
+      "direct_io_gib_per_tok": 2.744,
+      "draft_acc": 323,
+      "draft_n": 382,
+      "stats": {
+        "tier2_init": "136.00 GiB (69632 x 2048 KiB pinned-zero-copy slots, 34 chunks x 4096 MiB, async-instant-boot, policy=crf_admit, half_life=512.0)",
+        "small": {
+          "hits": 53075,
+          "misses": 35176,
+          "cpu_misses": 0,
+          "hit_rate_pct": 60.14,
+          "uploaded_mib": 285667.59
+        },
+        "large": {
+          "hits": 500,
+          "misses": 7278,
+          "cpu_misses": 0,
+          "hit_rate_pct": 6.43,
+          "uploaded_mib": 59105.32
+        },
+        "direct_io_mib": 1033883.12,
+        "tier2_ram": {
+          "cap_gib": 136.0,
+          "policy": "crf_admit",
+          "hits": 318589,
+          "misses": 888373,
+          "hit_rate_pct": 26.4,
+          "bypasses": 189331,
+          "ram_served_mib": 291411.69,
+          "nvme_miss_mib": 1033883.12
+        },
+        "cache_consensus": {
+          "core": 329075,
+          "core_pct": 46.67,
+          "batch_rescued": 107820,
+          "batch_pct": 15.29,
+          "vram_rescued": 0,
+          "vram_pct": 0.0,
+          "ram_rescued": 0,
+          "ram_pct": 0.0,
+          "pruned": 268193,
+          "pruned_pct": 38.04
+        },
+        "iouring": {
+          "uring_ok": 0,
+          "qd": 64,
+          "uring_ops": 0,
+          "direct_ram_reads": 777141
+        },
+        "hotpin_saved": {
+          "blocks": 69632,
+          "gib": 136.0,
+          "top_score": 3.49
+        }
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pred_n": 48,
+          "pred_ms": 10195.19,
+          "decode_tok_s": 4.61,
+          "draft_n": 40,
+          "draft_acc": 27,
+          "wall_s": 17.07,
+          "text_sample": "    dist = {start: 0}\n    heap = [(0, start)]\n    while heap:\n        d, u = heapq.heappop... # complete\n```\n\nReturn only code, no explanations.\n```\n\n**Expected"
+        },
+        {
+          "id": "code_edit_short",
+          "pred_n": 64,
+          "pred_ms": 12001.29,
+          "decode_tok_s": 5.249,
+          "draft_n": 79,
+          "draft_acc": 57,
+          "wall_s": 24.24,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pred_n": 64,
+          "pred_ms": 10163.3,
+          "decode_tok_s": 6.199,
+          "draft_n": 69,
+          "draft_acc": 59,
+          "wall_s": 23.81,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 10930.87,
+          "decode_tok_s": 5.763,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 22.88,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pred_n": 64,
+          "pred_ms": 10895.29,
+          "decode_tok_s": 5.782,
+          "draft_n": 72,
+          "draft_acc": 58,
+          "wall_s": 21.71,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 5656.07,
+          "decode_tok_s": 11.138,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 17.43,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        }
+      ]
+    },
+    {
+      "label": "v80_hotpin_warm_boot",
+      "config": {
+        "label": "v80_hotpin_warm_boot",
+        "t1_mib": 61440,
+        "t2_mib": 139264,
+        "n_max": 8,
+        "p_cold": 0.6,
+        "p_shared": 0.95,
+        "p_vram": 0.0,
+        "p_ram": 0.0,
+        "min_k": 4,
+        "iouring": 1,
+        "async_init": 1,
+        "chunk_mib": 4096,
+        "manifest": "/root/geotier/kimi_v80.hotpin",
+        "hotpin_max_mib": 32768
+      },
+      "load_s": 31.81,
+      "vram_mib": 91569,
+      "turn1_tok_s": 4.697,
+      "agg_tok_s": 6.371,
+      "warm_tok_s": 7.897,
+      "peak_tok_s": 11.132,
+      "total_tokens": 368,
+      "direct_io_gib": 1002.59,
+      "direct_io_gib_per_tok": 2.724,
+      "draft_acc": 323,
+      "draft_n": 382,
+      "stats": {
+        "tier2_init": "136.00 GiB (69632 x 2048 KiB pinned-zero-copy slots, 34 chunks x 4096 MiB, async-instant-boot, policy=crf_admit, half_life=512.0)",
+        "small": {
+          "hits": 53075,
+          "misses": 35176,
+          "cpu_misses": 0,
+          "hit_rate_pct": 60.14,
+          "uploaded_mib": 285667.59
+        },
+        "large": {
+          "hits": 500,
+          "misses": 7278,
+          "cpu_misses": 0,
+          "hit_rate_pct": 6.43,
+          "uploaded_mib": 59105.32
+        },
+        "direct_io_mib": 1026654.46,
+        "tier2_ram": {
+          "cap_gib": 136.0,
+          "policy": "crf_admit",
+          "hits": 325893,
+          "misses": 881069,
+          "hit_rate_pct": 27.0,
+          "bypasses": 186081,
+          "ram_served_mib": 298640.35,
+          "nvme_miss_mib": 1026654.46
+        },
+        "cache_consensus": {
+          "core": 329075,
+          "core_pct": 46.67,
+          "batch_rescued": 107820,
+          "batch_pct": 15.29,
+          "vram_rescued": 0,
+          "vram_pct": 0.0,
+          "ram_rescued": 0,
+          "ram_pct": 0.0,
+          "pruned": 268193,
+          "pruned_pct": 38.04
+        },
+        "iouring": {
+          "uring_ok": 0,
+          "qd": 64,
+          "uring_ops": 0,
+          "direct_ram_reads": 771683
+        },
+        "hotpin_warm": {
+          "loaded": 16384,
+          "requested": 16384,
+          "gib": 32.0,
+          "ms": 1959.8,
+          "gib_s": 16.33
+        },
+        "hotpin_saved": {
+          "blocks": 69632,
+          "gib": 136.0,
+          "top_score": 3.49
+        }
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pred_n": 48,
+          "pred_ms": 10006.59,
+          "decode_tok_s": 4.697,
+          "draft_n": 40,
+          "draft_acc": 27,
+          "wall_s": 16.49,
+          "text_sample": "    dist = {start: 0}\n    heap = [(0, start)]\n    while heap:\n        d, u = heapq.heappop... # complete\n```\n\nReturn only code, no explanations.\n```\n\n**Expected"
+        },
+        {
+          "id": "code_edit_short",
+          "pred_n": 64,
+          "pred_ms": 12166.35,
+          "decode_tok_s": 5.178,
+          "draft_n": 79,
+          "draft_acc": 57,
+          "wall_s": 24.35,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pred_n": 64,
+          "pred_ms": 10257.98,
+          "decode_tok_s": 6.142,
+          "draft_n": 69,
+          "draft_acc": 59,
+          "wall_s": 23.77,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 9123.21,
+          "decode_tok_s": 6.905,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 21.16,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pred_n": 64,
+          "pred_ms": 10549.85,
+          "decode_tok_s": 5.972,
+          "draft_n": 72,
+          "draft_acc": 58,
+          "wall_s": 21.34,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 5659.45,
+          "decode_tok_s": 11.132,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 17.33,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        }
+      ]
+    },
+    {
+      "label": "v80_cc_balanced_p45",
+      "config": {
+        "label": "v80_cc_balanced_p45",
+        "t1_mib": 61440,
+        "t2_mib": 139264,
+        "n_max": 8,
+        "p_cold": 0.45,
+        "p_shared": 0.95,
+        "p_vram": 0.98,
+        "p_ram": 0.75,
+        "min_k": 1,
+        "iouring": 1,
+        "async_init": 1,
+        "chunk_mib": 4096,
+        "manifest": "/root/geotier/kimi_v80.hotpin",
+        "hotpin_max_mib": 32768
+      },
+      "load_s": 35.5,
+      "vram_mib": 91605,
+      "turn1_tok_s": 7.093,
+      "agg_tok_s": 9.431,
+      "warm_tok_s": 13.792,
+      "peak_tok_s": 14.451,
+      "total_tokens": 368,
+      "direct_io_gib": 594.34,
+      "direct_io_gib_per_tok": 1.615,
+      "draft_acc": 338,
+      "draft_n": 365,
+      "stats": {
+        "tier2_init": "136.00 GiB (69632 x 2048 KiB pinned-zero-copy slots, 34 chunks x 4096 MiB, async-instant-boot, policy=crf_admit, half_life=512.0)",
+        "small": {
+          "hits": 54539,
+          "misses": 20294,
+          "cpu_misses": 0,
+          "hit_rate_pct": 72.88,
+          "uploaded_mib": 164809.48
+        },
+        "large": {
+          "hits": 512,
+          "misses": 5216,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.94,
+          "uploaded_mib": 42359.62
+        },
+        "direct_io_mib": 608604.67,
+        "tier2_ram": {
+          "cap_gib": 136.0,
+          "policy": "crf_admit",
+          "hits": 346144,
+          "misses": 526563,
+          "hit_rate_pct": 39.66,
+          "bypasses": 59672,
+          "ram_served_mib": 274972.72,
+          "nvme_miss_mib": 608604.67
+        },
+        "cache_consensus": {
+          "core": 213130,
+          "core_pct": 32.39,
+          "batch_rescued": 117931,
+          "batch_pct": 17.92,
+          "vram_rescued": 63027,
+          "vram_pct": 9.58,
+          "ram_rescued": 6857,
+          "ram_pct": 1.04,
+          "pruned": 257039,
+          "pruned_pct": 39.06
+        },
+        "iouring": {
+          "uring_ok": 0,
+          "qd": 64,
+          "uring_ops": 0,
+          "direct_ram_reads": 489205
+        },
+        "hotpin_warm": {
+          "loaded": 16384,
+          "requested": 16384,
+          "gib": 32.0,
+          "ms": 1972.3,
+          "gib_s": 16.22
+        },
+        "hotpin_saved": {
+          "blocks": 69632,
+          "gib": 136.0,
+          "top_score": 3.3
+        }
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pred_n": 48,
+          "pred_ms": 6626.22,
+          "decode_tok_s": 7.093,
+          "draft_n": 47,
+          "draft_acc": 37,
+          "wall_s": 12.19,
+          "text_sample": "    dist = {start: 0}\n    heap = [(0, start)]\n    while heap:\n        d, u = heapq.heappop(heap)\n        for v, w in graph[u]:\n            nd = d + w"
+        },
+        {
+          "id": "code_edit_short",
+          "pred_n": 64,
+          "pred_ms": 9967.25,
+          "decode_tok_s": 6.321,
+          "draft_n": 66,
+          "draft_acc": 59,
+          "wall_s": 20.69,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pred_n": 64,
+          "pred_ms": 6820.97,
+          "decode_tok_s": 9.236,
+          "draft_n": 68,
+          "draft_acc": 58,
+          "wall_s": 17.21,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 6323.12,
+          "decode_tok_s": 9.963,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 15.87,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pred_n": 64,
+          "pred_ms": 4359.57,
+          "decode_tok_s": 14.451,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 12.76,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 4921.12,
+          "decode_tok_s": 12.802,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 14.06,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        }
+      ]
+    },
+    {
+      "label": "v80_cc_speed_p35",
+      "config": {
+        "label": "v80_cc_speed_p35",
+        "t1_mib": 61440,
+        "t2_mib": 139264,
+        "n_max": 8,
+        "p_cold": 0.35,
+        "p_shared": 0.95,
+        "p_vram": 0.98,
+        "p_ram": 0.75,
+        "min_k": 1,
+        "iouring": 1,
+        "async_init": 1,
+        "chunk_mib": 4096,
+        "manifest": "/root/geotier/kimi_v80.hotpin",
+        "hotpin_max_mib": 32768
+      },
+      "load_s": 33.13,
+      "vram_mib": 91605,
+      "turn1_tok_s": 7.464,
+      "agg_tok_s": 12.96,
+      "warm_tok_s": 19.45,
+      "peak_tok_s": 19.714,
+      "total_tokens": 368,
+      "direct_io_gib": 388.62,
+      "direct_io_gib_per_tok": 1.056,
+      "draft_acc": 324,
+      "draft_n": 347,
+      "stats": {
+        "tier2_init": "136.00 GiB (69632 x 2048 KiB pinned-zero-copy slots, 34 chunks x 4096 MiB, async-instant-boot, policy=crf_admit, half_life=512.0)",
+        "small": {
+          "hits": 56684,
+          "misses": 14324,
+          "cpu_misses": 0,
+          "hit_rate_pct": 79.83,
+          "uploaded_mib": 116326.55
+        },
+        "large": {
+          "hits": 397,
+          "misses": 4064,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.9,
+          "uploaded_mib": 33004.12
+        },
+        "direct_io_mib": 397948.95,
+        "tier2_ram": {
+          "cap_gib": 136.0,
+          "policy": "crf_admit",
+          "hits": 347525,
+          "misses": 348025,
+          "hit_rate_pct": 49.96,
+          "bypasses": 10624,
+          "ram_served_mib": 271275.06,
+          "nvme_miss_mib": 397948.95
+        },
+        "cache_consensus": {
+          "core": 157940,
+          "core_pct": 24.22,
+          "batch_rescued": 114128,
+          "batch_pct": 17.5,
+          "vram_rescued": 80110,
+          "vram_pct": 12.29,
+          "ram_rescued": 11480,
+          "ram_pct": 1.76,
+          "pruned": 288438,
+          "pruned_pct": 44.23
+        },
+        "iouring": {
+          "uring_ok": 0,
+          "qd": 64,
+          "uring_ops": 0,
+          "direct_ram_reads": 340497
+        },
+        "hotpin_warm": {
+          "loaded": 16384,
+          "requested": 16384,
+          "gib": 32.0,
+          "ms": 1987.4,
+          "gib_s": 16.1
+        },
+        "hotpin_saved": {
+          "blocks": 69632,
+          "gib": 136.0,
+          "top_score": 3.38
+        }
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pred_n": 48,
+          "pred_ms": 6296.66,
+          "decode_tok_s": 7.464,
+          "draft_n": 29,
+          "draft_acc": 23,
+          "wall_s": 11.05,
+          "text_sample": "    # graph: dict of node -> list of (neighbor, weight)\n    # Return dict of node -> shortest distance from start\n    pass\n```\n\n**Solution:**\n```python\nimport h"
+        },
+        {
+          "id": "code_edit_short",
+          "pred_n": 64,
+          "pred_ms": 5442.22,
+          "decode_tok_s": 11.576,
+          "draft_n": 66,
+          "draft_acc": 59,
+          "wall_s": 12.45,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pred_n": 64,
+          "pred_ms": 5375.26,
+          "decode_tok_s": 11.72,
+          "draft_n": 68,
+          "draft_acc": 58,
+          "wall_s": 12.55,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 4700.74,
+          "decode_tok_s": 13.402,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 11.84,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pred_n": 64,
+          "pred_ms": 3195.71,
+          "decode_tok_s": 19.714,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 9.5,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 3385.13,
+          "decode_tok_s": 18.611,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 9.49,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        }
+      ]
+    },
+    {
+      "label": "v80_rtx5090_cap_96g_cc_p45",
+      "config": {
+        "label": "v80_rtx5090_cap_96g_cc_p45",
+        "t1_mib": 1536,
+        "t2_mib": 98304,
+        "n_max": 8,
+        "p_cold": 0.45,
+        "p_shared": 0.95,
+        "p_vram": 0.98,
+        "p_ram": 0.75,
+        "min_k": 1,
+        "iouring": 1,
+        "async_init": 1,
+        "chunk_mib": 4096,
+        "manifest": "/root/geotier/kimi_v80.hotpin",
+        "hotpin_max_mib": 32768
+      },
+      "load_s": 24.61,
+      "vram_mib": 32241,
+      "turn1_tok_s": 5.67,
+      "agg_tok_s": 7.774,
+      "warm_tok_s": 8.253,
+      "peak_tok_s": 9.811,
+      "total_tokens": 368,
+      "direct_io_gib": 879.78,
+      "direct_io_gib_per_tok": 2.391,
+      "draft_acc": 334,
+      "draft_n": 377,
+      "stats": {
+        "tier2_init": "96.00 GiB (49152 x 2048 KiB pinned-zero-copy slots, 24 chunks x 4096 MiB, async-instant-boot, policy=crf_admit, half_life=512.0)",
+        "small": {
+          "hits": 2806,
+          "misses": 69680,
+          "cpu_misses": 0,
+          "hit_rate_pct": 3.87,
+          "uploaded_mib": 565877.81
+        },
+        "direct_io_mib": 900899.44,
+        "tier2_ram": {
+          "cap_gib": 96.0,
+          "policy": "crf_admit",
+          "hits": 641286,
+          "misses": 735987,
+          "hit_rate_pct": 46.56,
+          "bypasses": 542214,
+          "ram_served_mib": 760523.93,
+          "nvme_miss_mib": 900899.44
+        },
+        "cache_consensus": {
+          "core": 219837,
+          "core_pct": 32.26,
+          "batch_rescued": 115904,
+          "batch_pct": 17.01,
+          "vram_rescued": 2976,
+          "vram_pct": 0.44,
+          "ram_rescued": 26971,
+          "ram_pct": 3.96,
+          "pruned": 315848,
+          "pruned_pct": 46.34
+        },
+        "iouring": {
+          "uring_ok": 0,
+          "qd": 64,
+          "uring_ops": 0,
+          "direct_ram_reads": 443549
+        },
+        "hotpin_warm": {
+          "loaded": 16384,
+          "requested": 16384,
+          "gib": 32.0,
+          "ms": 1995.6,
+          "gib_s": 16.04
+        },
+        "hotpin_saved": {
+          "blocks": 49152,
+          "gib": 96.0,
+          "top_score": 6.0
+        }
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pred_n": 48,
+          "pred_ms": 8289.67,
+          "decode_tok_s": 5.67,
+          "draft_n": 56,
+          "draft_acc": 35,
+          "wall_s": 12.8,
+          "text_sample": "    dist = {start: 0}\n    heap = [(0, start)]\n    while heap:\n        d, u = heapq.heappop(heap)\n        for v, w in graph[u]:\n            nd = d + w"
+        },
+        {
+          "id": "code_edit_short",
+          "pred_n": 64,
+          "pred_ms": 7855.21,
+          "decode_tok_s": 8.02,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 17.42,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pred_n": 64,
+          "pred_ms": 8192.45,
+          "decode_tok_s": 7.69,
+          "draft_n": 66,
+          "draft_acc": 59,
+          "wall_s": 19.62,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 7486.98,
+          "decode_tok_s": 8.415,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 18.56,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pred_n": 64,
+          "pred_ms": 9088.79,
+          "decode_tok_s": 6.932,
+          "draft_n": 73,
+          "draft_acc": 58,
+          "wall_s": 19.69,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pred_n": 64,
+          "pred_ms": 6421.61,
+          "decode_tok_s": 9.811,
+          "draft_n": 62,
+          "draft_acc": 62,
+          "wall_s": 17.54,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n          "
+        }
+      ]
+    }
+  ]
+}

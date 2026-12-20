@@ -1,0 +1,857 @@
+{
+  "model": "/Users/richbellantoni/models/qwen3_30b_bench/sub2_exp/Qwen3-30B-A3B-GeoTier-Sub2-Hybrid.gguf",
+  "results": [
+    {
+      "label": "ram768_lru",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 768,
+      "policy": "lru",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 22.29,
+      "direct_io_mib_per_tok": 107.257,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 109831.07,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 0.75,
+          "policy": "lru",
+          "hits": 177832,
+          "misses": 720166,
+          "hit_rate_pct": 19.8,
+          "bypasses": 0,
+          "ram_served_mib": 25928.42,
+          "nvme_miss_mib": 109831.07
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 56.93,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 20.43,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 18.66,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 16.66,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram768_crf",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 768,
+      "policy": "crf",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 23.74,
+      "direct_io_mib_per_tok": 86.882,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 88966.71,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 0.75,
+          "policy": "crf",
+          "hits": 328269,
+          "misses": 569729,
+          "hit_rate_pct": 36.56,
+          "bypasses": 0,
+          "ram_served_mib": 46792.79,
+          "nvme_miss_mib": 88966.71
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 57.54,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 22.52,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 19.26,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 18.04,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram768_crf_admit",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 768,
+      "policy": "crf_admit",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 25.84,
+      "direct_io_mib_per_tok": 82.615,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 84597.72,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 0.75,
+          "policy": "crf_admit",
+          "hits": 358790,
+          "misses": 539208,
+          "hit_rate_pct": 39.95,
+          "bypasses": 446761,
+          "ram_served_mib": 51161.78,
+          "nvme_miss_mib": 84597.72
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 67.48,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 25.18,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 20.53,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.18,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram1152_lru",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 1152,
+      "policy": "lru",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 24.53,
+      "direct_io_mib_per_tok": 78.093,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 79967.47,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "lru",
+          "hits": 383569,
+          "misses": 514429,
+          "hit_rate_pct": 42.71,
+          "bypasses": 0,
+          "ram_served_mib": 55792.03,
+          "nvme_miss_mib": 79967.47
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 61.61,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 23.12,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 19.97,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 18.47,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram1152_crf",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 1152,
+      "policy": "crf",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 25.34,
+      "direct_io_mib_per_tok": 68.287,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 69925.38,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf",
+          "hits": 457761,
+          "misses": 440237,
+          "hit_rate_pct": 50.98,
+          "bypasses": 0,
+          "ram_served_mib": 65834.11,
+          "nvme_miss_mib": 69925.38
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 64.78,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 25.28,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 20.13,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 18.58,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram1152_crf_admit",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 1152,
+      "policy": "crf_admit",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 26.23,
+      "direct_io_mib_per_tok": 65.973,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 67555.9,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 473394,
+          "misses": 424604,
+          "hit_rate_pct": 52.72,
+          "bypasses": 313806,
+          "ram_served_mib": 68203.6,
+          "nvme_miss_mib": 67555.9
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 69.96,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 26.36,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 20.61,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.1,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram1536_lru",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 1536,
+      "policy": "lru",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 26.49,
+      "direct_io_mib_per_tok": 60.571,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 62025.2,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 1.5,
+          "policy": "lru",
+          "hits": 506540,
+          "misses": 391458,
+          "hit_rate_pct": 56.41,
+          "bypasses": 0,
+          "ram_served_mib": 73734.3,
+          "nvme_miss_mib": 62025.2
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 65.86,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 27.14,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 20.84,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.39,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram1536_crf",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 1536,
+      "policy": "crf",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 26.05,
+      "direct_io_mib_per_tok": 53.441,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 54723.46,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 1.5,
+          "policy": "crf",
+          "hits": 558791,
+          "misses": 339207,
+          "hit_rate_pct": 62.23,
+          "bypasses": 0,
+          "ram_served_mib": 81036.03,
+          "nvme_miss_mib": 54723.46
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 64.42,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 26.35,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 20.56,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.21,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram1536_crf_admit",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 1536,
+      "policy": "crf_admit",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 26.81,
+      "direct_io_mib_per_tok": 52.536,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 53796.66,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 1.5,
+          "policy": "crf_admit",
+          "hits": 564854,
+          "misses": 333144,
+          "hit_rate_pct": 62.9,
+          "bypasses": 216730,
+          "ram_served_mib": 81962.84,
+          "nvme_miss_mib": 53796.66
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 71.6,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 27.72,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 20.71,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.44,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram2560_lru",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 2560,
+      "policy": "lru",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 27.23,
+      "direct_io_mib_per_tok": 37.765,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 38671.06,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 2.5,
+          "policy": "lru",
+          "hits": 663683,
+          "misses": 234315,
+          "hit_rate_pct": 73.91,
+          "bypasses": 0,
+          "ram_served_mib": 97088.44,
+          "nvme_miss_mib": 38671.06
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 68.31,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 28.27,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 21.27,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.82,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram2560_crf",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 2560,
+      "policy": "crf",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 27.58,
+      "direct_io_mib_per_tok": 31.529,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 32285.45,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 2.5,
+          "policy": "crf",
+          "hits": 706539,
+          "misses": 191459,
+          "hit_rate_pct": 78.68,
+          "bypasses": 0,
+          "ram_served_mib": 103474.04,
+          "nvme_miss_mib": 32285.45
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 75.07,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 28.38,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 21.41,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.86,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    },
+    {
+      "label": "ram2560_crf_admit",
+      "t1_vram_mib": 256,
+      "t2_ram_mib": 2560,
+      "policy": "crf_admit",
+      "half_life": 512.0,
+      "total_tokens": 1024,
+      "agg_tok_s": 27.63,
+      "direct_io_mib_per_tok": 31.106,
+      "stats": {
+        "small": {
+          "hits": 19683,
+          "misses": 86347,
+          "cpu_misses": 0,
+          "hit_rate_pct": 18.56,
+          "uploaded_mib": 92750.96
+        },
+        "large": {
+          "hits": 1884,
+          "misses": 20607,
+          "cpu_misses": 0,
+          "hit_rate_pct": 8.38,
+          "uploaded_mib": 21492.46
+        },
+        "direct_io_mib": 31852.48,
+        "total_hits": 21567,
+        "total_misses": 106954,
+        "total_hit_rate_pct": 16.78,
+        "total_uploaded_mib": 114243.42,
+        "tier2_ram": {
+          "cap_gib": 2.5,
+          "policy": "crf_admit",
+          "hits": 708992,
+          "misses": 189006,
+          "hit_rate_pct": 78.95,
+          "bypasses": 61706,
+          "ram_served_mib": 103907.01,
+          "nvme_miss_mib": 31852.48
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 74.22,
+          "draft_n": 263,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 28.95,
+          "draft_n": 355,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 21.25,
+          "draft_n": 316,
+          "draft_acc": 150
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 19.89,
+          "draft_n": 319,
+          "draft_acc": 144
+        }
+      ]
+    }
+  ]
+}

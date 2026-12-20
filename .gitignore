@@ -1,0 +1,5 @@
+llama-cpp-e8g2/
+*.gguf
+*.hotpin
+__pycache__/
+.DS_Store

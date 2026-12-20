@@ -1,0 +1,586 @@
+{
+  "results": [
+    {
+      "label": "t1g_bc_p60_mk2",
+      "t1_vram_mib": 1024,
+      "t2_ram_mib": 1152,
+      "p_cold": 0.6,
+      "p_shared": 0.95,
+      "p_vram": 0.0,
+      "p_ram": 0.0,
+      "min_k": 2,
+      "pf_enable": 1,
+      "total_tokens": 1024,
+      "agg_tok_s": 33.79,
+      "edit_tok_s": 63.11,
+      "sync_nvme_mib_per_tok": 25.829,
+      "kept_expert_pct": 71.79,
+      "stats": {
+        "small": {
+          "hits": 74427,
+          "misses": 26044,
+          "cpu_misses": 0,
+          "hit_rate_pct": 74.08,
+          "uploaded_mib": 30765.13
+        },
+        "large": {
+          "hits": 31331,
+          "misses": 24090,
+          "cpu_misses": 0,
+          "hit_rate_pct": 56.53,
+          "uploaded_mib": 28350.63
+        },
+        "direct_io_mib": 26449.32,
+        "total_hits": 105758,
+        "total_misses": 50134,
+        "total_hit_rate_pct": 67.84,
+        "total_uploaded_mib": 59115.76,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 152673,
+          "misses": 158286,
+          "hit_rate_pct": 49.1,
+          "bypasses": 189094,
+          "ram_served_mib": 21705.19,
+          "nvme_miss_mib": 26449.32
+        },
+        "prefetch": {
+          "queued": 259507,
+          "completed": 259507,
+          "cancelled": 0,
+          "hits": 183396,
+          "hidden_pct": 53.67,
+          "hit_mib": 29041.9
+        },
+        "cache_consensus": {
+          "core": 297106,
+          "core_pct": 49.85,
+          "batch_rescued": 130789,
+          "batch_pct": 21.94,
+          "vram_rescued": 0,
+          "vram_pct": 0.0,
+          "ram_rescued": 0,
+          "ram_pct": 0.0,
+          "pruned": 168121,
+          "pruned_pct": 28.21
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 63.11,
+          "draft_n": 268,
+          "draft_acc": 242
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 28.45,
+          "draft_n": 459,
+          "draft_acc": 196
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 29.35,
+          "draft_n": 395,
+          "draft_acc": 157
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 29.6,
+          "draft_n": 321,
+          "draft_acc": 150
+        }
+      ]
+    },
+    {
+      "label": "t1g_bc_p45_mk1",
+      "t1_vram_mib": 1024,
+      "t2_ram_mib": 1152,
+      "p_cold": 0.45,
+      "p_shared": 0.95,
+      "p_vram": 0.0,
+      "p_ram": 0.0,
+      "min_k": 1,
+      "pf_enable": 1,
+      "total_tokens": 1014,
+      "agg_tok_s": 43.17,
+      "edit_tok_s": 73.6,
+      "sync_nvme_mib_per_tok": 19.396,
+      "kept_expert_pct": 59.08,
+      "stats": {
+        "small": {
+          "hits": 57216,
+          "misses": 18860,
+          "cpu_misses": 0,
+          "hit_rate_pct": 75.21,
+          "uploaded_mib": 22278.06
+        },
+        "large": {
+          "hits": 19531,
+          "misses": 10369,
+          "cpu_misses": 0,
+          "hit_rate_pct": 65.32,
+          "uploaded_mib": 12213.18
+        },
+        "direct_io_mib": 19667.13,
+        "total_hits": 76747,
+        "total_misses": 29229,
+        "total_hit_rate_pct": 72.42,
+        "total_uploaded_mib": 34491.24,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 85063,
+          "misses": 118787,
+          "hit_rate_pct": 41.73,
+          "bypasses": 92344,
+          "ram_served_mib": 11906.31,
+          "nvme_miss_mib": 19667.13
+        },
+        "prefetch": {
+          "queued": 157669,
+          "completed": 157669,
+          "cancelled": 0,
+          "hits": 106604,
+          "hidden_pct": 47.3,
+          "hit_mib": 16753.06
+        },
+        "cache_consensus": {
+          "core": 187114,
+          "core_pct": 35.77,
+          "batch_rescued": 121919,
+          "batch_pct": 23.31,
+          "vram_rescued": 0,
+          "vram_pct": 0.0,
+          "ram_rescued": 0,
+          "ram_pct": 0.0,
+          "pruned": 214023,
+          "pruned_pct": 40.92
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 73.6,
+          "draft_n": 268,
+          "draft_acc": 242
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 246,
+          "tok_s": 43.17,
+          "draft_n": 325,
+          "draft_acc": 189
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 39.79,
+          "draft_n": 370,
+          "draft_acc": 173
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 32.11,
+          "draft_n": 237,
+          "draft_acc": 143
+        }
+      ]
+    },
+    {
+      "label": "t1g_cc_p45_vr98_r00",
+      "t1_vram_mib": 1024,
+      "t2_ram_mib": 1152,
+      "p_cold": 0.45,
+      "p_shared": 0.95,
+      "p_vram": 0.98,
+      "p_ram": 0.0,
+      "min_k": 1,
+      "pf_enable": 1,
+      "total_tokens": 1013,
+      "agg_tok_s": 41.81,
+      "edit_tok_s": 77.76,
+      "sync_nvme_mib_per_tok": 20.007,
+      "kept_expert_pct": 77.48,
+      "stats": {
+        "small": {
+          "hits": 95484,
+          "misses": 17799,
+          "cpu_misses": 0,
+          "hit_rate_pct": 84.29,
+          "uploaded_mib": 21025.09
+        },
+        "large": {
+          "hits": 28493,
+          "misses": 12736,
+          "cpu_misses": 0,
+          "hit_rate_pct": 69.11,
+          "uploaded_mib": 14990.91
+        },
+        "direct_io_mib": 20266.73,
+        "total_hits": 123977,
+        "total_misses": 30535,
+        "total_hit_rate_pct": 80.24,
+        "total_uploaded_mib": 36016.0,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 110233,
+          "misses": 124325,
+          "hit_rate_pct": 47.0,
+          "bypasses": 98909,
+          "ram_served_mib": 15769.05,
+          "nvme_miss_mib": 20266.73
+        },
+        "prefetch": {
+          "queued": 140260,
+          "completed": 140260,
+          "cancelled": 0,
+          "hits": 98214,
+          "hidden_pct": 44.13,
+          "hit_mib": 15482.5
+        },
+        "cache_consensus": {
+          "core": 180134,
+          "core_pct": 35.53,
+          "batch_rescued": 119310,
+          "batch_pct": 23.54,
+          "vram_rescued": 93306,
+          "vram_pct": 18.41,
+          "ram_rescued": 0,
+          "ram_pct": 0.0,
+          "pruned": 114178,
+          "pruned_pct": 22.52
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 77.76,
+          "draft_n": 255,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 245,
+          "tok_s": 38.18,
+          "draft_n": 385,
+          "draft_acc": 191
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 35.6,
+          "draft_n": 327,
+          "draft_acc": 160
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 34.48,
+          "draft_n": 270,
+          "draft_acc": 164
+        }
+      ]
+    },
+    {
+      "label": "t1g_cc_p45_vr98_r75",
+      "t1_vram_mib": 1024,
+      "t2_ram_mib": 1152,
+      "p_cold": 0.45,
+      "p_shared": 0.95,
+      "p_vram": 0.98,
+      "p_ram": 0.75,
+      "min_k": 1,
+      "pf_enable": 1,
+      "total_tokens": 1013,
+      "agg_tok_s": 38.32,
+      "edit_tok_s": 77.14,
+      "sync_nvme_mib_per_tok": 19.877,
+      "kept_expert_pct": 79.74,
+      "stats": {
+        "small": {
+          "hits": 109212,
+          "misses": 23945,
+          "cpu_misses": 0,
+          "hit_rate_pct": 82.02,
+          "uploaded_mib": 28332.39
+        },
+        "large": {
+          "hits": 22668,
+          "misses": 11301,
+          "cpu_misses": 0,
+          "hit_rate_pct": 66.73,
+          "uploaded_mib": 13302.77
+        },
+        "direct_io_mib": 20134.98,
+        "total_hits": 131880,
+        "total_misses": 35246,
+        "total_hit_rate_pct": 78.91,
+        "total_uploaded_mib": 41635.16,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 142409,
+          "misses": 123203,
+          "hit_rate_pct": 53.62,
+          "bypasses": 109643,
+          "ram_served_mib": 20872.28,
+          "nvme_miss_mib": 20134.98
+        },
+        "prefetch": {
+          "queued": 138398,
+          "completed": 138398,
+          "cancelled": 0,
+          "hits": 103444,
+          "hidden_pct": 45.64,
+          "hit_mib": 16216.03
+        },
+        "cache_consensus": {
+          "core": 183299,
+          "core_pct": 35.41,
+          "batch_rescued": 119528,
+          "batch_pct": 23.09,
+          "vram_rescued": 102606,
+          "vram_pct": 19.82,
+          "ram_rescued": 7375,
+          "ram_pct": 1.42,
+          "pruned": 104872,
+          "pruned_pct": 20.26
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 77.14,
+          "draft_n": 255,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 245,
+          "tok_s": 36.62,
+          "draft_n": 375,
+          "draft_acc": 192
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 33.53,
+          "draft_n": 349,
+          "draft_acc": 160
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 28.78,
+          "draft_n": 260,
+          "draft_acc": 137
+        }
+      ]
+    },
+    {
+      "label": "t1g_cc_p45_vr98_r85",
+      "t1_vram_mib": 1024,
+      "t2_ram_mib": 1152,
+      "p_cold": 0.45,
+      "p_shared": 0.95,
+      "p_vram": 0.98,
+      "p_ram": 0.85,
+      "min_k": 1,
+      "pf_enable": 1,
+      "total_tokens": 1024,
+      "agg_tok_s": 37.9,
+      "edit_tok_s": 78.14,
+      "sync_nvme_mib_per_tok": 20.3,
+      "kept_expert_pct": 79.67,
+      "stats": {
+        "small": {
+          "hits": 94429,
+          "misses": 23284,
+          "cpu_misses": 0,
+          "hit_rate_pct": 80.22,
+          "uploaded_mib": 27563.84
+        },
+        "large": {
+          "hits": 33286,
+          "misses": 18251,
+          "cpu_misses": 0,
+          "hit_rate_pct": 64.59,
+          "uploaded_mib": 21495.16
+        },
+        "direct_io_mib": 20787.66,
+        "total_hits": 127715,
+        "total_misses": 41535,
+        "total_hit_rate_pct": 75.46,
+        "total_uploaded_mib": 49059.0,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 172583,
+          "misses": 126881,
+          "hit_rate_pct": 57.63,
+          "bypasses": 130065,
+          "ram_served_mib": 25423.72,
+          "nvme_miss_mib": 20787.66
+        },
+        "prefetch": {
+          "queued": 155770,
+          "completed": 155770,
+          "cancelled": 0,
+          "hits": 116780,
+          "hidden_pct": 47.93,
+          "hit_mib": 18401.61
+        },
+        "cache_consensus": {
+          "core": 192473,
+          "core_pct": 35.62,
+          "batch_rescued": 129342,
+          "batch_pct": 23.94,
+          "vram_rescued": 96888,
+          "vram_pct": 17.93,
+          "ram_rescued": 11790,
+          "ram_pct": 2.18,
+          "pruned": 109843,
+          "pruned_pct": 20.33
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 78.14,
+          "draft_n": 255,
+          "draft_acc": 246
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 34.45,
+          "draft_n": 406,
+          "draft_acc": 203
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 33.74,
+          "draft_n": 349,
+          "draft_acc": 170
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 29.0,
+          "draft_n": 305,
+          "draft_acc": 143
+        }
+      ]
+    },
+    {
+      "label": "t1g_cc_p35_vr98_r75",
+      "t1_vram_mib": 1024,
+      "t2_ram_mib": 1152,
+      "p_cold": 0.35,
+      "p_shared": 0.95,
+      "p_vram": 0.98,
+      "p_ram": 0.75,
+      "min_k": 1,
+      "pf_enable": 1,
+      "total_tokens": 1024,
+      "agg_tok_s": 44.43,
+      "edit_tok_s": 83.31,
+      "sync_nvme_mib_per_tok": 16.362,
+      "kept_expert_pct": 76.68,
+      "stats": {
+        "small": {
+          "hits": 95918,
+          "misses": 17002,
+          "cpu_misses": 0,
+          "hit_rate_pct": 84.94,
+          "uploaded_mib": 20093.06
+        },
+        "large": {
+          "hits": 25520,
+          "misses": 10825,
+          "cpu_misses": 0,
+          "hit_rate_pct": 70.22,
+          "uploaded_mib": 12725.44
+        },
+        "direct_io_mib": 16755.13,
+        "total_hits": 121438,
+        "total_misses": 27827,
+        "total_hit_rate_pct": 81.36,
+        "total_uploaded_mib": 32818.5,
+        "tier2_ram": {
+          "cap_gib": 1.12,
+          "policy": "crf_admit",
+          "hits": 117571,
+          "misses": 104882,
+          "hit_rate_pct": 52.85,
+          "bypasses": 79093,
+          "ram_served_mib": 17136.81,
+          "nvme_miss_mib": 16755.13
+        },
+        "prefetch": {
+          "queued": 102060,
+          "completed": 102060,
+          "cancelled": 0,
+          "hits": 76956,
+          "hidden_pct": 42.32,
+          "hit_mib": 12096.48
+        },
+        "cache_consensus": {
+          "core": 133768,
+          "core_pct": 27.15,
+          "batch_rescued": 113910,
+          "batch_pct": 23.12,
+          "vram_rescued": 121190,
+          "vram_pct": 24.6,
+          "ram_rescued": 8965,
+          "ram_pct": 1.82,
+          "pruned": 114887,
+          "pruned_pct": 23.32
+        }
+      },
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 83.31,
+          "draft_n": 263,
+          "draft_acc": 244
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 43.61,
+          "draft_n": 339,
+          "draft_acc": 199
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 33.67,
+          "draft_n": 357,
+          "draft_acc": 155
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 38.85,
+          "draft_n": 241,
+          "draft_acc": 173
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "cold": {
+    "label": "turn1_cold_v8",
+    "tok_s": 25.36,
+    "nvme_mib": 4973.7,
+    "nvme_mib_per_tok": 20.3,
+    "t2_hit_pct": 89.61,
+    "stats": {
+      "small": {
+        "hits": 1125,
+        "misses": 13068,
+        "cpu_misses": 0,
+        "hit_rate_pct": 7.93,
+        "uploaded_mib": 15173.26
+      },
+      "large": {
+        "hits": 879,
+        "misses": 19595,
+        "cpu_misses": 0,
+        "hit_rate_pct": 4.29,
+        "uploaded_mib": 22733.26
+      },
+      "direct_io_mib": 4973.66,
+      "total_hits": 2004,
+      "total_misses": 32663,
+      "total_hit_rate_pct": 5.78,
+      "total_uploaded_mib": 37906.52,
+      "tier2_ram": {
+        "cap_gib": 2.5,
+        "policy": "crf_admit",
+        "hits": 236480,
+        "misses": 27414,
+        "hit_rate_pct": 89.61,
+        "bypasses": 9384,
+        "ram_served_mib": 36056.32,
+        "nvme_miss_mib": 4973.66
+      }
+    }
+  },
+  "warm": {
+    "label": "turn1_hotpin_v8",
+    "tok_s": 24.18,
+    "nvme_mib": 2566.7,
+    "nvme_mib_per_tok": 10.03,
+    "t2_hit_pct": 94.86,
+    "stats": {
+      "small": {
+        "hits": 1372,
+        "misses": 14752,
+        "cpu_misses": 0,
+        "hit_rate_pct": 8.51,
+        "uploaded_mib": 17137.51
+      },
+      "large": {
+        "hits": 585,
+        "misses": 22085,
+        "cpu_misses": 0,
+        "hit_rate_pct": 2.58,
+        "uploaded_mib": 25622.05
+      },
+      "direct_io_mib": 2566.71,
+      "total_hits": 1957,
+      "total_misses": 36837,
+      "total_hit_rate_pct": 5.04,
+      "total_uploaded_mib": 42759.56,
+      "tier2_ram": {
+        "cap_gib": 2.5,
+        "policy": "crf_admit",
+        "hits": 270385,
+        "misses": 14636,
+        "hit_rate_pct": 94.86,
+        "bypasses": 18450,
+        "ram_served_mib": 41538.69,
+        "nvme_miss_mib": 2566.71
+      },
+      "hotpin_warm": {
+        "loaded": 10240,
+        "requested": 10240,
+        "gib": 2.5,
+        "ms": 59.6,
+        "gib_s": 41.92
+      },
+      "hotpin_saved": {
+        "blocks": 10240,
+        "gib": 2.5,
+        "top_score": 17.01
+      }
+    }
+  },
+  "manifest_bytes": 122908
+}
