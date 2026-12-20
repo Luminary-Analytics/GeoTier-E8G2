@@ -140,10 +140,11 @@ class GPUQuantizer:
 
         # Optional ultra-fast fused CUDA sm_120 packer (0.37s/layer, 100.0000% bit-exact FP32)
         self._cuda_lib = None
+        self._cuda_rm13_lib = None
         if device.type == "cuda":
+            import ctypes
             so_path = Path(__file__).resolve().parent / "libe8g2_pack_cuda.so"
             if so_path.exists():
-                import ctypes
                 lib = ctypes.CDLL(str(so_path))
                 lib.e8g2_pack_f32_cuda.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p]
                 lib.e8g2_pack_f32_cuda.restype = ctypes.c_int
@@ -153,6 +154,55 @@ class GPUQuantizer:
                 lib.e8g2_transcode_mxfp4_cuda.restype = ctypes.c_int
                 self._cuda_lib = lib
                 print(f"Loaded fused CUDA E8G2 transcoder: {so_path}", flush=True)
+            so_rm13 = Path(__file__).resolve().parent / "libe8rm13_pack_cuda.so"
+            if so_rm13.exists():
+                lib13 = ctypes.CDLL(str(so_rm13))
+                lib13.e8rm13_pack_f32_cuda.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p]
+                lib13.e8rm13_pack_f32_cuda.restype = ctypes.c_int
+                lib13.e8rm13_transcode_mxfp4_cuda.argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p
+                ]
+                lib13.e8rm13_transcode_mxfp4_cuda.restype = ctypes.c_int
+                self._cuda_rm13_lib = lib13
+                print(f"Loaded fused CUDA E8RM-13 transcoder: {so_rm13}", flush=True)
+
+    @torch.no_grad()
+    def transcode_mxfp4_to_e8rm13(self, packed: torch.Tensor, scale: torch.Tensor) -> np.ndarray:
+        """Direct fused MXFP4 -> E8RM-13 (1.6875 bpw, 54 B / 256w) transcode on GPU."""
+        if self._cuda_rm13_lib is None:
+            raise RuntimeError("libe8rm13_pack_cuda.so not loaded; compile e8rm13_pack_cuda.cu first")
+        p = packed.to(self.device, dtype=torch.uint8, non_blocking=True).contiguous()
+        s = scale.to(self.device, dtype=torch.uint8, non_blocking=True).contiguous()
+        shape_prefix = p.shape[:-1]
+        cols = p.shape[-1] * 2
+        assert cols % 256 == 0, f"E8RM13 requires cols % 256 == 0, got {cols}"
+        nb_row = cols // 256
+        n_blocks = int(math.prod(shape_prefix)) * nb_row
+        dst = torch.empty((n_blocks, 54), dtype=torch.uint8, device=self.device)
+        stream_ptr = torch.cuda.current_stream(self.device).cuda_stream
+        rc = self._cuda_rm13_lib.e8rm13_transcode_mxfp4_cuda(
+            p.data_ptr(), s.data_ptr(), dst.data_ptr(), n_blocks, stream_ptr
+        )
+        if rc != 0:
+            raise RuntimeError(f"e8rm13_transcode_mxfp4_cuda failed with CUDA error {rc}")
+        return dst.cpu().numpy().reshape(*shape_prefix, nb_row * 54)
+
+    @torch.no_grad()
+    def quantize_e8rm13(self, w: torch.Tensor) -> np.ndarray:
+        """Quantize float tensor w [..., K] to native block_e8rm13 (54 B / 256w) via CUDA."""
+        if self._cuda_rm13_lib is None:
+            raise RuntimeError("libe8rm13_pack_cuda.so not loaded; compile e8rm13_pack_cuda.cu first")
+        assert w.shape[-1] % 256 == 0, f"E8RM13 requires last dim % 256 == 0, got {w.shape}"
+        shape_prefix = w.shape[:-1]
+        nb_row = w.shape[-1] // 256
+        n_blocks = int(math.prod(shape_prefix)) * nb_row
+        w_gpu = w.to(self.device, dtype=torch.float32, non_blocking=True).contiguous()
+        dst = torch.empty((n_blocks, 54), dtype=torch.uint8, device=self.device)
+        stream_ptr = torch.cuda.current_stream(self.device).cuda_stream
+        rc = self._cuda_rm13_lib.e8rm13_pack_f32_cuda(w_gpu.data_ptr(), dst.data_ptr(), n_blocks, stream_ptr)
+        if rc != 0:
+            raise RuntimeError(f"e8rm13_pack_f32_cuda failed with CUDA error {rc}")
+        return dst.cpu().numpy().reshape(*shape_prefix, nb_row * 54)
 
     @torch.no_grad()
     def transcode_mxfp4_to_e8g2(self, packed: torch.Tensor, scale: torch.Tensor) -> np.ndarray:
@@ -390,8 +440,10 @@ def choose_qtype(
     ):
         return QT.F32
 
-    # Routed experts -> E8G2 (if divisible by 256)
+    # Routed experts -> E8G2 or E8RM13 (if divisible by 256)
     if "_exps.weight" in gguf_name:
+        if profile == "5090-hq-e8rm13":
+            return QT.E8RM13 if last_dim % 256 == 0 else QT.Q4_0
         return QT.E8G2 if last_dim % 256 == 0 else QT.Q4_0
 
     # Output head -> Q8_0 for crisp logits
@@ -704,7 +756,8 @@ def populate_kimi_k31_metadata(
             tc[k] = cfg[k]
 
     writer.add_name(model_name)
-    writer.add_file_type(gguf_mod.LlamaFileType.MOSTLY_E8G2)
+    is_e8rm13 = "E8RM13" in model_name.upper()
+    writer.add_file_type(gguf_mod.LlamaFileType.MOSTLY_E8RM13 if is_e8rm13 else gguf_mod.LlamaFileType.MOSTLY_E8G2)
     writer.add_quantization_version(gguf_mod.GGML_QUANT_VERSION)
 
     # Core transformer hyperparameters (matching TextModel.set_gguf_parameters + KimiK31Model)
@@ -856,6 +909,8 @@ def quantize_tensor_to_bytes(
         return t.detach().to(dtype=torch.float16).cpu().contiguous().numpy()
     if qtype == QT.E8G2:
         return quant.quantize_e8g2(t, fast_fp16_cb=True)
+    if qtype == QT.E8RM13:
+        return quant.quantize_e8rm13(t)
     if qtype == QT.Q4_0:
         return quant.quantize_q4_0(t)
     if qtype == QT.Q8_0:
@@ -1033,6 +1088,10 @@ def stream_write_split(
                                     ]
                                     if sp.qtype == gguf_mod.GGMLQuantizationType.E8G2:
                                         chunk_bytes = quant.transcode_mxfp4_to_e8g2(
+                                            torch.stack(p_list, dim=0), torch.stack(s_list, dim=0)
+                                        )
+                                    elif sp.qtype == gguf_mod.GGMLQuantizationType.E8RM13:
+                                        chunk_bytes = quant.transcode_mxfp4_to_e8rm13(
                                             torch.stack(p_list, dim=0), torch.stack(s_list, dim=0)
                                         )
                                     else:
@@ -1369,7 +1428,7 @@ def main() -> None:
     ap.add_argument("--output-dir", type=Path, default=None, help="Directory to write split GGUFs")
     ap.add_argument("--output-prefix", type=str, default="Kimi-K3.1-Pro-E8G2")
     ap.add_argument("--scratch-dir", type=Path, default=Path("/tmp/kimi_k31_scratch"))
-    ap.add_argument("--profile", choices=("5090-hq", "5090-compact"), default="5090-hq")
+    ap.add_argument("--profile", choices=("5090-hq", "5090-compact", "5090-hq-e8rm13"), default="5090-hq")
     ap.add_argument("--layers-per-split", type=int, default=6)
     ap.add_argument("--expert-batch", type=int, default=64)
     ap.add_argument("--split-start", type=int, default=0, help="0-indexed first split to process")

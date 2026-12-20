@@ -1,15 +1,16 @@
 # GeoTier-E8G2: Universal 4 KB Codebook 2-Bit Compression & Single-GPU NVMe Serving for Frontier MoEs (7B → 2.8T)
 
 [![Paper (Zenodo Concept DOI)](https://img.shields.io/badge/Paper-Zenodo%20v8.0-blue)](https://doi.org/10.5281/zenodo.25259531)
-[![Hugging Face 2.8T GGUF](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Pro%20E8G2-yellow)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8G2-GGUF)
+[![Hugging Face 2.8T E8RM-13 (599.7 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Pro%20E8RM13%20(599.7GB)-brightgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF)
+[![Hugging Face 2.8T E8G2 (727.3 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Pro%20E8G2%20(727.3GB)-yellow)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8G2-GGUF)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Official open-source repository for E8G2 (`GGML_TYPE_E8G2`) and the GeoTier v8.0 runtime stack** by [Luminary Analytics](https://thedataforge.ai).  
-> Run **2.8T `moonshotai/Kimi-K3.1-Pro`** (104B active, compressed `5.45 TB → 727.3 GB`) live off bare-metal local NVMe SSD at **`9.81 tok/s` peak (`7.77 tok/s` agg) under a strict 32 GB RTX 5090 VRAM cap** and **`14.45 tok/s` balanced / `19.71 tok/s` peak on a single 96 GB Blackwell GPU**.
+> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), and the GeoTier v10.0 runtime stack** by [Luminary Analytics](https://thedataforge.ai).  
+> Run **2.8T `moonshotai/Kimi-K3.1-Pro`** (104B active, compressed **`5.45 TB → 599.66 GB`** with native `GGML_TYPE_E8RM13`) live off bare-metal local NVMe SSD at **`13.39 tok/s` peak (`13.21 tok/s` warm, `9.37 tok/s` agg) under a strict 32 GB RTX 5090 VRAM cap** and **`15.09 tok/s` agg / `20.76 tok/s` warm on a single 96 GB Blackwell GPU** (or as low as **`0.551 GiB/tok` NVMe — 5.0× less SSD I/O than v7.1**)!
 
 ### Repository Layout
-- `build_llama_cpp_e8g2.sh` & `Dockerfile` — 1-command build of upstream `llama.cpp` with all 12 E8G2 + GeoTier v8.0 patchers (`--cuda`, `--metal`, `--cpu`).
-- `runtime/` — Native `GGML_TYPE_E8G2` (ARM NEON SDOT, AVX2, Metal, fused `gate+up+GLU` CUDA `sm_120`), `e8g2_pack_cuda.cu` (`0.37 s/layer` MXFP4→E8G2 transcoder), `GeoTier-VRAMCache`, `GeoTier-2TierCache` (`crf_admit` + Zero-Copy `CUDA_Host` + `2 MiB` blocks), `GeoTier-LookaheadPrefetch`, **`GeoTier-CacheConsensus`**, **`GeoTier-HotPin`**, and **`GeoTier-IoUring` + Zero-Memcpy Direct-to-RAM**.
+- `build_llama_cpp_e8g2.sh` & `Dockerfile` — 1-command build of upstream `llama.cpp` with all E8G2 / E8RM-13 + GeoTier v10.0 patchers (`--cuda`, `--metal`, `--cpu`).
+- `runtime/` — Native `GGML_TYPE_E8G2` (`2.0625 bpw`) and **`GGML_TYPE_E8RM13` (`1.6875 bpw`)** (ARM NEON SDOT, AVX2, Metal, fused `gate+up+GLU` CUDA `sm_120`), `e8g2_pack_cuda.cu` & `e8rm13_pack_cuda.cu` (`MXFP4→E8G2/E8RM-13` transcoders), `GeoTier-VRAMCache`, `GeoTier-2TierCache` (`crf_admit` + Zero-Copy `CUDA_Host` + `2 MiB` blocks), `GeoTier-LookaheadPrefetch`, `GeoTier-CacheConsensus`, **`GeoTier-TargetMass`**, **`GeoTier-HotPin v2` (Direct Tier-1 VRAM Pre-Warming)**, and `GeoTier-IoUring` + Zero-Memcpy Direct-to-RAM.
 - `upstream_pr/` — Standalone single-file `ggml-org/llama.cpp` PR #1 patch (`geotier_2tier_cache_upstream.patch`) and benchmarks.
 - `benchmarks/` — Reproducible benchmark scripts and verified JSON logs (164 HumanEval, 100 GSM8K, bare-metal NVMe sweeps, live 2.8T Kimi runs).
 - `paper/` — Full 21-page v8.0 technical report (`geotier_e8g2_paper.pdf` + LaTeX source & figures).
@@ -73,6 +74,26 @@ All four evaluations ran live end-to-end on a **single 32 GB NVIDIA GeForce RTX 
 *\*Honest Storage-Bandwidth Accounting (Measured vs. Projected):* The live single-RTX-5090 Kimi runs above executed in a **cloud container** with 117 GB host RAM (~15% expert cache) backed by **MooseFS network storage (~0.85 GB/s)**, where GPU + AVX2 compute accounted for `< 1%` of step latency (`10.5 GB / 0.85 GB/s = 12.35 s/tok` vs `12.36 s/tok` measured). The following local bare-metal numbers are **bandwidth projections** (not yet measured on local desktop hardware):
 - **Projected — Local PCIe Gen5 NVMe (10–14 GB/s) + 128 GB RAM:** ~**2.5–4.5 tok/s** with `DSpark-Q4_0 + GeoTier-BatchConsensus` (`4.51 GiB/emitted tok` measured below!)
 - **Projected — Workstation with 512–768 GB DDR5 RAM + single RTX 5090:** **DDR5 memory-bandwidth bound** (multi-tok/s full-RAM AVX2/AMX streaming)
+
+---
+
+## NEW in v10.0: World-First Sub-600 GB 2.8T `Kimi-K3.1-Pro-E8RM13` (`599.66 GB`, `1.6875 bpw`) — `20.76 tok/s` Warm Single-Blackwell & `13.39 tok/s` Strict 32 GB RTX 5090 Cap!
+
+> **Weights now live on Hugging Face:** [`LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF`](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF) (`599.66 GB` across 16 splits ≤ `38.95 GB`, `-127.7 GB` / `-17.6%` smaller than `E8G2`, **`9.09×` compression vs BF16** / **`2.60×` vs native MXFP4**), packed end-to-end with `runtime/stream_pack_kimi_k31_e8g2.py --profile 5090-hq-e8rm13` + `runtime/e8rm13_pack_cuda.cu` (`100.00%` exact byte parity with C++ `quantize_row_e8rm13_ref`, `MUL_MAT` 13/13 OK, `MUL_MAT_ID` 3/3 OK on Blackwell `sm_120`).
+
+Benchmarked live on **1× NVIDIA RTX PRO 6000 Blackwell** (`96 GB` VRAM, `251 GB` RAM, bare-metal `6.4 GB/s` 1T `O_DIRECT` local NVMe, `benchmarks/bench_blackwell96_kimi_v10.py`, full verified JSON in `benchmarks/results/blackwell96_kimi_v10_e8rm13_results.json`):
+
+| Live 2.8T `Kimi-K3.1-Pro-E8RM13` (`599.66 GB`) Config *(6 coding turns / `368` tokens, bare-metal local NVMe, `DSpark-Q4_0`)* | VRAM Used | Sync NVMe (`GiB/tok`) | T2 RAM Hit | Turn-1 (`dijkstra`) | **6-Turn AGG** | **Warm AGG** | **Peak Edit (`62/62`)** | Draft Acc |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| *v8.0 `E8G2` (`727.3 GB`) `CC p=0.45` (`n=8`, prev balanced)* | *89.5 GiB* | *594.3 GiB (`1.615`)* | *39.66%* | — | *9.431 tok/s* | *13.792 tok/s* | *14.451 tok/s* | *92.6%* |
+| *v8.0 `E8G2` (`727.3 GB`) Strict 32 GB 5090 Cap (`p=0.45`)* | *31.5 GiB* | *879.8 GiB (`2.391`)* | *46.56%* | — | *7.774 tok/s* | *8.253 tok/s* | *9.811 tok/s* | *88.6%* |
+| `v10_rm13_cc45_n8_save` (`CC p=0.45, n_max=8`, cold save) | 89.1 GiB | 410.0 GiB (`1.114`) | 52.63% | 6.264 tok/s | 10.027 tok/s | 9.423 tok/s | 14.850 tok/s | 78.8% (`327/415`) |
+| **`v10_rm13_tm60_hpv2_n16` (`TargetMass 0.60 + HotPin v2 + n=16`, Champion!)** | 89.2 GiB | **415.8 GiB (`1.130`)** | 51.45% | **9.090 tok/s** | **15.086 tok/s** *(+60% vs v8.0!)* | **20.763 tok/s** | **20.489 tok/s** | **87.5%** (`336/384`) |
+| **`v10_rm13_cc35_hpv2_n16` (`CC p_cold=0.35 + HotPin v2 + n=16`, Ultra-Low-IO)** | 89.3 GiB | **202.9 GiB (`0.551`, `-80%` vs v7.1!)** | **67.19%** | 8.275 tok/s | **14.554 tok/s** | **19.946 tok/s** | **19.927 tok/s** | **87.8%** (`337/384`) |
+| **`v10_rm13_5090cap_96g_tm60` (STRICT 32 GB RTX 5090 Cap + `96 GiB` RAM)** | **31.2 GiB** | **774.8 GiB (`2.105`)** | **47.52%** | 5.686 tok/s | **9.370 tok/s** *(+20.5% vs v8.0!)* | **13.206 tok/s** *(+60% vs v8.0!)* | **13.385 tok/s** | **85.2%** (`335/393`) |
+
+- **100% Quality Gate Passed Across All 4 Live Configurations:** Every configuration — including `v10_rm13_cc35_hpv2_n16` (`0.551 GiB/tok` NVMe) and the strict 32 GB RTX 5090 cap — generated clean, optimal `heapq` `dijkstra` on Turn 1 and exact, character-clean Python edits across all 6 turns (eliminating v8.0's cold Turn-1 stub at `p_cold=0.35`).
+- **`GeoTier-HotPin v2` Live 2.8T Telemetry:** Pre-warmed **`64.00 GiB` Tier-2 RAM in `2.89 s` (`22.18 GiB/s`) + `9,245` Tier-1 GPU VRAM slots (`59.99 GiB`) in `3.32 s` (`18.08 GiB/s`)**, rescuing **`47.18%`** of active experts directly from GPU VRAM on `v10_rm13_tm60_hpv2_n16` (`82.64%` T1 hit rate). *(Also fixed in `runtime/apply_geotier_vram_hotpin.py`: guarded `borrow_create()` with `g.lru.n_filled == 0 && !g.dev.dev_newer` so tiny `T1` budgets like `1536 MiB` never trip `GGML_ASSERT` when pre-warmed from a `.vram` manifest.)*
 
 ---
 

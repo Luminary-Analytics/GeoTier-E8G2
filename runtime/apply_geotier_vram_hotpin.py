@@ -314,12 +314,28 @@ CALL_SAVE_NEW = r"""        save_vram_hotpin_manifest();
         if (reader) {
             reader->save_hotpin_manifest();"""
 
+BORROW_GUARD_OLD = r"""        for (size_t ig = 0; ig < groups.size(); ++ig) {
+            const group & g = groups[ig];
+            if (g.id == id && g.host && g.n_slots > 0 && g.layers.size() > 1 && !shared(g) && (igs < 0 || g.host_bytes > groups[igs].host_bytes)) {
+                igs = (int32_t) ig;
+            }
+        }"""
+
+BORROW_GUARD_NEW = r"""        for (size_t ig = 0; ig < groups.size(); ++ig) {
+            const group & g = groups[ig];
+            // GeoTier-HotPin v2: do not split a group already pre-warmed from a .vram manifest
+            if (g.id == id && g.host && g.n_slots > 0 && g.lru.n_filled == 0 && !g.dev.dev_newer && g.layers.size() > 1 && !shared(g) && (igs < 0 || g.host_bytes > groups[igs].host_bytes)) {
+                igs = (int32_t) ig;
+            }
+        }"""
+
 
 def apply(repo: Path) -> None:
     cache_cpp = repo / "src/llama-moe-cache.cpp"
     replace_once(cache_cpp, METHODS_OLD, METHODS_NEW, guard="warm_vram_from_hotpin_manifest")
     replace_once(cache_cpp, CALL_WARM_OLD, CALL_WARM_NEW, guard="warm_vram_from_hotpin_manifest();")
     replace_once(cache_cpp, CALL_SAVE_OLD, CALL_SAVE_NEW, guard="save_vram_hotpin_manifest();")
+    replace_once(cache_cpp, BORROW_GUARD_OLD, BORROW_GUARD_NEW, guard="GeoTier-HotPin v2: do not split")
     print("GeoTier-HotPin v2 (Direct Tier-1 GPU VRAM Pre-Warming) applied cleanly!")
 
 
