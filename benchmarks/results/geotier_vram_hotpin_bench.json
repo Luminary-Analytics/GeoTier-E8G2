@@ -1,0 +1,41 @@
+{
+  "results": [
+    {
+      "label": "save_both_manifests",
+      "tok_s": 44.92,
+      "nvme_mib": 18425.9,
+      "nvme_mib_per_tok": 18.065,
+      "t1_vram_hit_pct": 0.0,
+      "vram_hp": "none",
+      "acc": "772/1209"
+    },
+    {
+      "label": "turn1_cold_tm60",
+      "tok_s": 42.97,
+      "nvme_mib": 6251.8,
+      "nvme_mib_per_tok": 24.421,
+      "t1_vram_hit_pct": 0.0,
+      "vram_hp": "none",
+      "acc": "197/355"
+    },
+    {
+      "label": "turn1_t2only_tm60",
+      "tok_s": 39.51,
+      "nvme_mib": 6352.7,
+      "nvme_mib_per_tok": 24.815,
+      "t1_vram_hit_pct": 0.0,
+      "vram_hp": "none",
+      "acc": "198/381"
+    },
+    {
+      "label": "turn1_t1_and_t2_tm60",
+      "tok_s": 42.21,
+      "nvme_mib": 4622.3,
+      "nvme_mib_per_tok": 18.056,
+      "t1_vram_hit_pct": 0.0,
+      "vram_hp": "870 slots (1.00GiB in 464.2ms @ 2.15GiB/s)",
+      "acc": "198/344"
+    }
+  ],
+  "vram_manifest_bytes": 10456
+}

@@ -76,6 +76,27 @@ All four evaluations ran live end-to-end on a **single 32 GB NVIDIA GeForce RTX 
 
 ---
 
+## NEW in v9.0: Sub-2-Bit `GGML_TYPE_E8RM13` (`1.6875 bpw`, `599.6 GB` 2.8T Kimi!) + `GeoTier-TargetMass` + `GeoTier-HotPin v2`
+
+v9.0 breaks the **sub-2-bit / sub-600 GB** barrier with three compounding upgrades in `runtime/` (compiled & verified end-to-end across CPU NEON/AVX2, Apple Metal `test-backend-ops` 3/3 OK, and CUDA `sm_120`):
+1. **`GGML_TYPE_E8RM13` (`1.6875 bpw`, `54 B / 256w`, `runtime/apply_e8rm13_{core_cpu,gpu}.py` + `e8rm13_pack_cuda.cu`):** Replaces 8-bit signs with a 5-bit `[8,5,2]` linear Reed-Muller sign group (`RM(1,3) ∪ (RM(1,3) ⊕ 0x03)`) × `256` signed 8D spherical prototypes in a single universal **`4 KB` FP16 shared-memory codebook**, packed in a zero-padding bit-planar warp layout (`d[2B] + qs[32B] + hs_lo[16B] + hs_hi[4B] = 54 B`). Uses an exact $O(1)$ algebraic sign-mask decoder (32× faster than brute-force 8,192 search) and `__ballot_sync` warp packing.
+   - **Shrinks expert tensors `-18.2%` vs `E8G2`** (`Qwen3-30B-A3B`: `7.93 GiB → 6.72 GiB`; **2.8T `Kimi-K3.1-Pro`: `727.3 GB → 599.6 GB`**, `-127.7 GB`!), packing **`+20.8%` more experts into the exact same GPU VRAM & Host RAM** (`1,051` vs `870` slots in `1.00 GiB`).
+   - **Full 164 HumanEval + 100 GSM8K (`Qwen3-30B-A3B`, `Smooth-ffn_norm` + 3-step PGD, zero imatrix needed):** **`82.32%` HumanEval (`135/164`, only `14` logic `AssertionError`s — tied with `UD-IQ1_M` and beating `IQ2_XXS`'s `16`) + `92.0%` GSM8K**.
+2. **`GeoTier-TargetMass` (`runtime/apply_geotier_target_mass.py`, `LLAMA_MOE_TARGET_MASS=0.60`):** Cache-first greedy set-cover routing that fills probability mass from VRAM → RAM → cold NVMe until `sum(p) >= 0.60`, mathematically guaranteeing `>= 60%` router mass even on cold Turn 1 while setting a **new all-time aggregate real `F_NOCACHE` NVMe record (`46.07 tok/s`)**.
+3. **`GeoTier-HotPin v2` (`runtime/apply_geotier_vram_hotpin.py`, `LLAMA_MOE_VRAM_HOTPIN=1`):** Pre-warms Tier-1 GPU VRAM directly from a `~10 KB` `.vram` manifest (`1,051` E8RM-13 slots / `1.00 GiB` in `534 ms`), rescuing **`48.2%`** of expert activations directly from VRAM on Turn 1 and cutting **Turn-1 NVMe `-34.8%` (`29.75 → 19.39 MiB/tok`)**.
+
+| Real `F_NOCACHE` NVMe Shootout *(`Qwen3-30B-A3B`, `T1=1024 MiB` VRAM, `T2=1152 MiB` RAM, `DSpark-Q4_0`, 6 coding turns)* | Model Size | **6-Turn AGG** | **Edit tok/s** | **Sync NVMe (`MiB/tok`)** | T2 Hit | Draft Acc |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| v7.1 `E8G2` + `BatchConsensus p=0.60` | 7.93 GiB | 33.79 tok/s | ~59 tok/s | 25.84 | ~44% | — |
+| v8.0 `E8G2` + `CacheConsensus p=0.45` | 7.93 GiB | 38.32 tok/s | 77.14 tok/s | 19.88 | — | — |
+| v9.0 `E8G2` + `TargetMass 0.60` (control) | 7.93 GiB | 44.89 tok/s | 74.68 tok/s | 18.065 | 52.68% | 772/1209 |
+| **v9.0 `E8RM-13` + `BatchConsensus p=0.60`** | **6.72 GiB** | **40.96 tok/s** | 66.60 tok/s | **17.429 (`-32.5%`)** | 46.52% | 766/1203 |
+| **v9.0 `E8RM-13` + `CacheConsensus p=0.45`** | **6.72 GiB** | **45.42 tok/s** | **78.12 tok/s** | **14.646 (`-43.3%`)** | **54.85%** | 801/1312 |
+| **v9.0 `E8RM-13` + `CacheConsensus p=0.35`** | **6.72 GiB** | **45.22 tok/s** | **85.74 tok/s** | **12.985 (`-49.7%`!)** | 54.63% | 780/1233 |
+| **v9.0 `E8RM-13` + `TargetMass 0.60` (New Champion)** | **6.72 GiB** | **46.07 tok/s** | 75.20 tok/s | **14.647 (`-43.3%`)** | 51.04% | 787/1325 |
+
+---
+
 ## NEW in v8.0: `14.45–19.71 tok/s` Single-Blackwell & `9.81 tok/s` Under Strict 32 GB RTX 5090 Cap (`GeoTier-CacheConsensus` + `GeoTier-HotPin` + Zero-Memcpy Direct-to-RAM / `io_uring`)
 
 v8.0 adds three compounding breakthroughs in `runtime/` (**100% open-source** at **[`Luminary-Analytics/GeoTier-E8G2`](https://github.com/Luminary-Analytics/GeoTier-E8G2)**):

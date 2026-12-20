@@ -1,0 +1,36 @@
+{
+  "results": [
+    {
+      "label": "v90_tm65_v98_r75",
+      "agg_tok_s": 40.37,
+      "edit_tok_s": 72.15,
+      "nvme_mib_per_tok": 19.945,
+      "kept_pct": 77.2,
+      "acc": "758/1259"
+    },
+    {
+      "label": "v90_tm60_v98_r75",
+      "agg_tok_s": 44.94,
+      "edit_tok_s": 74.11,
+      "nvme_mib_per_tok": 18.065,
+      "kept_pct": 75.94,
+      "acc": "772/1209"
+    },
+    {
+      "label": "v90_tm55_v98_r75",
+      "agg_tok_s": 42.38,
+      "edit_tok_s": 78.5,
+      "nvme_mib_per_tok": 16.829,
+      "kept_pct": 74.12,
+      "acc": "738/1222"
+    },
+    {
+      "label": "v90_tm50_v98_r75",
+      "agg_tok_s": 42.13,
+      "edit_tok_s": 80.7,
+      "nvme_mib_per_tok": 17.236,
+      "kept_pct": 72.92,
+      "acc": "751/1319"
+    }
+  ]
+}

@@ -40,7 +40,7 @@ else
   echo "[1/4] Using existing checkout at ${OUT_DIR}..."
 fi
 
-echo "[2/4] Applying native GGML_TYPE_E8G2 + GeoTier v8.0 patches (core/CPU SIMD, GPU Metal+fused CUDA, gguf-py, Nucleus/BatchConsensus, VRAMCache, Zero-Copy HugePage 2TierCache crf_admit, LookaheadPrefetch, CacheConsensus, HotPin, IoUring)..."
+echo "[2/4] Applying native GGML_TYPE_E8G2 + GeoTier v9.0 patches (+ E8RM-13 1.6875 bpw, TargetMass, HotPin v2) (core/CPU SIMD, GPU Metal+fused CUDA, gguf-py, Nucleus/BatchConsensus, VRAMCache, Zero-Copy HugePage 2TierCache crf_admit, LookaheadPrefetch, CacheConsensus, HotPin, IoUring)..."
 cp "${RUNTIME_DIR}/ggml-e8g2-cb.h" "${OUT_DIR}/ggml/src/ggml-e8g2-cb.h"
 cp "${RUNTIME_DIR}/e8g2_cb.h" "${OUT_DIR}/ggml/src/ggml-metal/kernels/e8g2_cb.h"
 cp "${RUNTIME_DIR}/e8g2_cb.h" "${OUT_DIR}/ggml/src/ggml-cuda/e8g2_cb.h"
@@ -73,6 +73,18 @@ if [[ -f "${RUNTIME_DIR}/apply_geotier_hotpin.py" ]]; then
 fi
 if [[ -f "${RUNTIME_DIR}/apply_geotier_iouring.py" ]]; then
   python3 "${RUNTIME_DIR}/apply_geotier_iouring.py" "${OUT_DIR}"
+fi
+if [[ -f "${RUNTIME_DIR}/apply_geotier_target_mass.py" ]]; then
+  python3 "${RUNTIME_DIR}/apply_geotier_target_mass.py" "${OUT_DIR}"
+fi
+if [[ -f "${RUNTIME_DIR}/apply_geotier_vram_hotpin.py" ]]; then
+  python3 "${RUNTIME_DIR}/apply_geotier_vram_hotpin.py" "${OUT_DIR}"
+fi
+if [[ -f "${RUNTIME_DIR}/apply_e8rm13_core_cpu.py" ]]; then
+  python3 "${RUNTIME_DIR}/apply_e8rm13_core_cpu.py" "${OUT_DIR}"
+fi
+if [[ -f "${RUNTIME_DIR}/apply_e8rm13_gpu.py" ]]; then
+  python3 "${RUNTIME_DIR}/apply_e8rm13_gpu.py" "${OUT_DIR}"
 fi
 
 CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=ON)
