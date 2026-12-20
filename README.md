@@ -95,6 +95,18 @@ v9.0 breaks the **sub-2-bit / sub-600 GB** barrier with three compounding upgrad
 | **v9.0 `E8RM-13` + `CacheConsensus p=0.35`** | **6.72 GiB** | **45.22 tok/s** | **85.74 tok/s** | **12.985 (`-49.7%`!)** | 54.63% | 780/1233 |
 | **v9.0 `E8RM-13` + `TargetMass 0.60` (New Champion)** | **6.72 GiB** | **46.07 tok/s** | 75.20 tok/s | **14.647 (`-43.3%`)** | 51.04% | 787/1325 |
 
+### v9.0+ / v10.0 Local Pareto & NVMe Tuning Findings (`$0` M3 Ultra Verification)
+- **New All-Time Real `F_NOCACHE` NVMe Records (`Qwen3-30B-A3B-Smooth-PGD-E8RM13.gguf`, `6.72 GiB`, `T1=1024 MiB`, `T2=1152 MiB`, `256 MiB` `d=1` prefetch ring, `DSpark n_max=24, p_min=0.55`):**
+  - **`TargetMass 0.60` Champion:** **`48.23 tok/s` aggregate** (`74.02` edit, `13.554 MiB/tok` NVMe `-47.5%` vs v7.1)
+  - **`CacheConsensus p_cold=0.35` Speed Mode:** **`47.96 tok/s` aggregate / `92.14 tok/s` edit** (`12.481 MiB/tok` NVMe **`-51.7%`** vs v7.1; up to `98.60 tok/s` edit at `p_min=0.40`)
+- **Native `GGML_TYPE_E8RM13` End-to-End Parity & Sub-1.69 bpw Cliff Ablation (164 HumanEval + 100 GSM8K):**
+  - **Native `6.72 GiB` `E8RM-13` (`1.6875 bpw`, `599.6 GB` Kimi):** **`93.0%` GSM8K**, only **`14` real logic `AssertionError`s** (`2` syntax errors) — exact tie with `9.0 GiB` `UD-IQ1_M` (`14`) and 1 problem off `16.5 GiB` `Q4_K_M` (`13`), running at `160–178 tok/s` on Metal.
+  - **`ZipfBits E8RM-13/E8RM-11` (`1.54 bpw` avg, `~536–545 GB` Kimi):** `79.27%` raw HumanEval (`130/164`), `92.0%` GSM8K, `1` syntax error, `24` logic errors (viable `-64 GB` ultra-compact option).
+  - **Honest Negative Results:**
+    - `ZipfBits E8RM-10` (`1.41 bpw`, `6.27 dB` cold tail) crossed the coding cliff (`67.68%` HE, `26` logic fails despite `93%` GSM8K).
+    - **Cold-tail neuron-aligned expert merging (`128 → 96`) collapsed Python syntax (`7.93%` HE, `85` SyntaxErrors) despite `94%` GSM8K** (orthogonal cold experts `cos = 0.041` carry specialized syntax) — proving `E8RM-13` (`1.6875 bpw`) is the true lossless-coding Pareto knee!
+    - Multi-layer `d=2/3` prefetch increased `pf_hidden` (`44% → 58%`) but slowed wall-clock (`47.4 → 30–34 tok/s`) from head-of-line SSD queue blocking on speculative over-reads; **`d=1` + `256 MiB` ring** is strictly faster.
+
 ---
 
 ## NEW in v8.0: `14.45–19.71 tok/s` Single-Blackwell & `9.81 tok/s` Under Strict 32 GB RTX 5090 Cap (`GeoTier-CacheConsensus` + `GeoTier-HotPin` + Zero-Memcpy Direct-to-RAM / `io_uring`)

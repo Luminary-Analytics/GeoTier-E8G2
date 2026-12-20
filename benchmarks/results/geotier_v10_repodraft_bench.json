@@ -1,0 +1,226 @@
+{
+  "results": [
+    {
+      "label": "baseline_mod24_n16_p55",
+      "agg_tok_s": 46.35,
+      "edit_tok_s": 72.56,
+      "nvme_mib_per_tok": 13.554,
+      "acc": "721/1133",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 72.56,
+          "draft_n": 259,
+          "draft_acc": 245
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 184,
+          "tok_s": 42.43,
+          "draft_n": 219,
+          "draft_acc": 132
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 45.51,
+          "draft_n": 366,
+          "draft_acc": 188
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 35.88,
+          "draft_n": 289,
+          "draft_acc": 156
+        }
+      ]
+    },
+    {
+      "label": "ngsimple4_m32_dspark_n16",
+      "agg_tok_s": 30.48,
+      "edit_tok_s": 45.15,
+      "nvme_mib_per_tok": 17.249,
+      "acc": "690/1478",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 45.15,
+          "draft_n": 318,
+          "draft_acc": 242
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 148,
+          "tok_s": 31.59,
+          "draft_n": 274,
+          "draft_acc": 119
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 29.55,
+          "draft_n": 441,
+          "draft_acc": 182
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 22.92,
+          "draft_n": 445,
+          "draft_acc": 147
+        }
+      ]
+    },
+    {
+      "label": "ngk4v4_m32_dspark_n16",
+      "agg_tok_s": 38.89,
+      "edit_tok_s": 51.71,
+      "nvme_mib_per_tok": 13.046,
+      "acc": "794/1393",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 51.71,
+          "draft_n": 249,
+          "draft_acc": 244
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 46.82,
+          "draft_n": 347,
+          "draft_acc": 201
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 31.48,
+          "draft_n": 444,
+          "draft_acc": 183
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 32.47,
+          "draft_n": 353,
+          "draft_acc": 166
+        }
+      ]
+    },
+    {
+      "label": "stack_mod6_sim4_dspark_n24_p40",
+      "agg_tok_s": 39.04,
+      "edit_tok_s": 98.6,
+      "nvme_mib_per_tok": 12.443,
+      "acc": "792/1892",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 98.6,
+          "draft_n": 267,
+          "draft_acc": 242
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 36.58,
+          "draft_n": 544,
+          "draft_acc": 204
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 34.86,
+          "draft_n": 538,
+          "draft_acc": 191
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 27.25,
+          "draft_n": 543,
+          "draft_acc": 155
+        }
+      ]
+    },
+    {
+      "label": "ngsimple3_m32_dspark_n24_p35",
+      "agg_tok_s": 24.02,
+      "edit_tok_s": 48.87,
+      "nvme_mib_per_tok": 18.527,
+      "acc": "778/2375",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 48.87,
+          "draft_n": 305,
+          "draft_acc": 243
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 17.17,
+          "draft_n": 758,
+          "draft_acc": 197
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 23.11,
+          "draft_n": 657,
+          "draft_acc": 187
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 22.14,
+          "draft_n": 655,
+          "draft_acc": 151
+        }
+      ]
+    },
+    {
+      "label": "ngsimple3_m48_dspark_n32_p30",
+      "agg_tok_s": 24.68,
+      "edit_tok_s": 51.28,
+      "nvme_mib_per_tok": 18.39,
+      "acc": "795/2759",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 51.28,
+          "draft_n": 322,
+          "draft_acc": 244
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 19.77,
+          "draft_n": 835,
+          "draft_acc": 202
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 17.76,
+          "draft_n": 937,
+          "draft_acc": 180
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 27.52,
+          "draft_n": 665,
+          "draft_acc": 169
+        }
+      ]
+    }
+  ]
+}

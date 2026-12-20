@@ -1,0 +1,84 @@
+{
+  "results": [
+    {
+      "label": "d1_n16_t2_1152",
+      "agg_tok_s": 47.38,
+      "edit_tok_s": 75.68,
+      "nvme_mib_per_tok": 13.554,
+      "pf_hidden_pct": 44.3,
+      "pf_hit_mib": 9557.69,
+      "pf_completed": 86613,
+      "acc": "721/1133"
+    },
+    {
+      "label": "d2_n16_t2_1152",
+      "agg_tok_s": 34.46,
+      "edit_tok_s": 73.36,
+      "nvme_mib_per_tok": 13.58,
+      "pf_hidden_pct": 49.84,
+      "pf_hit_mib": 12906.16,
+      "pf_completed": 117010,
+      "acc": "785/1356"
+    },
+    {
+      "label": "d3_n16_t2_1152",
+      "agg_tok_s": 30.05,
+      "edit_tok_s": 66.41,
+      "nvme_mib_per_tok": 13.485,
+      "pf_hidden_pct": 50.96,
+      "pf_hit_mib": 11841.59,
+      "pf_completed": 114420,
+      "acc": "669/1005"
+    },
+    {
+      "label": "d3_mv1_n16_t2_1152",
+      "agg_tok_s": 33.24,
+      "edit_tok_s": 65.98,
+      "nvme_mib_per_tok": 12.24,
+      "pf_hidden_pct": 58.25,
+      "pf_hit_mib": 16239.48,
+      "pf_completed": 162516,
+      "acc": "795/1269"
+    },
+    {
+      "label": "d1_n16_t2_0",
+      "agg_tok_s": 45.61,
+      "edit_tok_s": 81.72,
+      "nvme_mib_per_tok": 17.04,
+      "pf_hidden_pct": 49.74,
+      "pf_hit_mib": 16423.63,
+      "pf_completed": 177102,
+      "acc": "750/1190"
+    },
+    {
+      "label": "d3_n16_t2_0",
+      "agg_tok_s": 32.58,
+      "edit_tok_s": 70.52,
+      "nvme_mib_per_tok": 16.435,
+      "pf_hidden_pct": 57.58,
+      "pf_hit_mib": 21727.27,
+      "pf_completed": 230199,
+      "acc": "772/1220"
+    },
+    {
+      "label": "d3_n24_p45_t2_1152",
+      "agg_tok_s": 29.68,
+      "edit_tok_s": 67.45,
+      "nvme_mib_per_tok": 13.912,
+      "pf_hidden_pct": 54.95,
+      "pf_hit_mib": 16435.41,
+      "pf_completed": 161402,
+      "acc": "775/1414"
+    },
+    {
+      "label": "d3_n32_p40_t2_1152",
+      "agg_tok_s": 33.22,
+      "edit_tok_s": 68.45,
+      "nvme_mib_per_tok": 13.8,
+      "pf_hidden_pct": 52.59,
+      "pf_hit_mib": 14839.8,
+      "pf_completed": 142202,
+      "acc": "811/1473"
+    }
+  ]
+}

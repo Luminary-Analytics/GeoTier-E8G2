@@ -1,0 +1,115 @@
+{
+  "results": [
+    {
+      "label": "mod6_min6_max32_dspark_n16_p55",
+      "agg_tok_s": 34.47,
+      "edit_tok_s": 45.72,
+      "nvme_mib_per_tok": 15.256,
+      "acc": "805/1518",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 45.72,
+          "draft_n": 324,
+          "draft_acc": 243
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 29.52,
+          "draft_n": 415,
+          "draft_acc": 213
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 33.62,
+          "draft_n": 443,
+          "draft_acc": 193
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 32.25,
+          "draft_n": 336,
+          "draft_acc": 156
+        }
+      ]
+    },
+    {
+      "label": "mod8_min8_max48_dspark_n16_p55",
+      "agg_tok_s": 35.82,
+      "edit_tok_s": 57.41,
+      "nvme_mib_per_tok": 15.112,
+      "acc": "701/1385",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 57.41,
+          "draft_n": 282,
+          "draft_acc": 246
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 139,
+          "tok_s": 32.69,
+          "draft_n": 268,
+          "draft_acc": 109
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 30.44,
+          "draft_n": 487,
+          "draft_acc": 188
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 30.79,
+          "draft_n": 348,
+          "draft_acc": 158
+        }
+      ]
+    },
+    {
+      "label": "mod6_min8_max64_dspark_n20_p55",
+      "agg_tok_s": 31.46,
+      "edit_tok_s": 52.91,
+      "nvme_mib_per_tok": 30.365,
+      "acc": "833/2210",
+      "prompts": [
+        {
+          "name": "edit_refactor",
+          "predicted_n": 256,
+          "tok_s": 52.91,
+          "draft_n": 415,
+          "draft_acc": 246
+        },
+        {
+          "name": "tool_call_diff",
+          "predicted_n": 256,
+          "tok_s": 18.33,
+          "draft_n": 940,
+          "draft_acc": 201
+        },
+        {
+          "name": "greenfield_code",
+          "predicted_n": 256,
+          "tok_s": 33.02,
+          "draft_n": 527,
+          "draft_acc": 191
+        },
+        {
+          "name": "followup_refactor",
+          "predicted_n": 256,
+          "tok_s": 41.83,
+          "draft_n": 328,
+          "draft_acc": 195
+        }
+      ]
+    }
+  ]
+}
