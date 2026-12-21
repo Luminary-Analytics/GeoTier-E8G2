@@ -60,7 +60,9 @@ CACHE_MAX_BATCH_NEW = r"""    static constexpr int64_t max_batch = 128;
                     return v;
                 }
             }
-            return max_batch;
+            // Default 64: keeps 44..64-token ngram-mod edits in-place while preventing 128+ token
+            // prompt prefills from thrashing Tier-1 VRAM on 896-expert MoEs (override up to 128 via env).
+            return 64;
         }();
         return val;
     }
@@ -132,9 +134,15 @@ GRAPH_REC_NEW = r"""    if (ref != nullptr && ref->cache != nullptr && ref->il >
     }"""
 
 
-GRAPH_LA_OLD = r"""    const int32_t la_max_d = (moe_cache != nullptr && moe_cache->prefetch_enabled() && n_tokens <= 32 && il >= 0) ? moe_cache->prefetch_depth() : 0;"""
+GRAPH_LA_OLD_MULTI = r"""    const int32_t la_max_d = (moe_cache != nullptr && moe_cache->prefetch_enabled() && n_tokens <= 32 && il >= 0) ? moe_cache->prefetch_depth() : 0;"""
 
-GRAPH_LA_NEW = r"""    const int32_t la_max_d = (moe_cache != nullptr && moe_cache->prefetch_enabled() && n_tokens <= 128 && il >= 0) ? moe_cache->prefetch_depth() : 0;"""
+GRAPH_LA_NEW_MULTI = r"""    const int32_t la_max_d = (moe_cache != nullptr && moe_cache->prefetch_enabled() && n_tokens <= 128 && il >= 0) ? moe_cache->prefetch_depth() : 0;"""
+
+GRAPH_LA_OLD_D1 = r"""    if (moe_cache != nullptr && moe_cache->prefetch_enabled() &&
+        n_tokens <= 32 && il >= 0 && il + 1 < (int) model.layers.size()) {"""
+
+GRAPH_LA_NEW_D1 = r"""    if (moe_cache != nullptr && moe_cache->prefetch_enabled() &&
+        n_tokens <= 128 && il >= 0 && il + 1 < (int) model.layers.size()) {"""
 
 
 # 4. common/common.h: Zero-Cost RS Replay for ngram-* drafters (eliminates 828 MiB host checkpoints on Kimi KDA!)
@@ -190,7 +198,11 @@ def apply(repo: Path) -> None:
 
     replace_once(graph_cpp, GRAPH_MAX_B_OLD, GRAPH_MAX_B_NEW, guard="constexpr int MAX_B_TM = 128;")
     replace_once(graph_cpp, GRAPH_REC_OLD, GRAPH_REC_NEW, guard="B <= MAX_B_TM) {\n        ref->cache->record_cache_consensus")
-    replace_once(graph_cpp, GRAPH_LA_OLD, GRAPH_LA_NEW, guard="n_tokens <= 128 && il >= 0")
+    gtext = graph_cpp.read_text(encoding="utf-8")
+    if "la_max_d" in gtext:
+        replace_once(graph_cpp, GRAPH_LA_OLD_MULTI, GRAPH_LA_NEW_MULTI, guard="n_tokens <= 128 && il >= 0")
+    else:
+        replace_once(graph_cpp, GRAPH_LA_OLD_D1, GRAPH_LA_NEW_D1, guard="n_tokens <= 128 && il >= 0")
 
     replace_once(common_h, COMMON_RS_OLD, COMMON_RS_NEW, guard="GeoTier-ZeroCostRSReplay")
     print("GeoTier v11.0 (LargeBatchInPlace + ZeroCostRSReplay + HighQDReader) applied cleanly!")
