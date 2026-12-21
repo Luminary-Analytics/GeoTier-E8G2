@@ -1,0 +1,976 @@
+{
+  "results": [
+    {
+      "label": "v10_control_mb32_rt8",
+      "cfg": {
+        "label": "v10_control_mb32_rt8",
+        "max_batch": 32,
+        "reader_threads": 8,
+        "target_mass": 0.6,
+        "p_cold": 0.6,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ng_match": 24,
+        "ng_min": 48,
+        "ng_max": 64
+      },
+      "boot_s": 1.8,
+      "agg_tg_tok_s": 51.65,
+      "edit_tg_tok_s": 64.95,
+      "agg_pp_tok_s": 237.87,
+      "tot_tg_n": 1414,
+      "nvme_mib_per_tok": 19.009,
+      "draft_acc": "1220/1551",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 59429,
+          "misses": 9069,
+          "hit_pct": 86.76,
+          "up_mib": 8954.4
+        },
+        "ubatch_gt8": {
+          "hits": 27746,
+          "misses": 7217,
+          "hit_pct": 79.36,
+          "up_mib": 7054.42
+        },
+        "large_copy_experts": 67017,
+        "large_copy_mib": 21709.62,
+        "direct_io_mib": 26878.44,
+        "t2_hit_pct": 38.49,
+        "t2_ram_mib": 13321.1,
+        "t2_nvme_mib": 26878.44,
+        "pf_hidden_pct": 23.59,
+        "pf_hit_mib": 8201.55,
+        "reader_threads": 8
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 2641.2,
+          "pp_tok_s": 293.81,
+          "tg_n": 256,
+          "tg_ms": 4263.8,
+          "tg_tok_s": 60.04,
+          "draft_n": 287,
+          "draft_acc": 236,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 1951.4,
+          "pp_tok_s": 240.34,
+          "tg_n": 256,
+          "tg_ms": 3822.9,
+          "tg_tok_s": 66.97,
+          "draft_n": 257,
+          "draft_acc": 247,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3587.0,
+          "pp_tok_s": 219.12,
+          "tg_n": 256,
+          "tg_ms": 7700.7,
+          "tg_tok_s": 33.24,
+          "draft_n": 196,
+          "draft_acc": 149,
+          "sample": "\"\"\"Test file_lock.py.\"\"\"\nimport os\nimport tempfile\nimport time\nimport threading\nimport pytest\nfrom lumi.file_lock import exclusive, LockTime"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1968.3,
+          "pp_tok_s": 237.26,
+          "tg_n": 134,
+          "tg_ms": 3909.8,
+          "tg_tok_s": 34.27,
+          "draft_n": 288,
+          "draft_acc": 99,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\\\"c"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3516.4,
+          "pp_tok_s": 220.68,
+          "tg_n": 256,
+          "tg_ms": 3799.7,
+          "tg_tok_s": 67.37,
+          "draft_n": 252,
+          "draft_acc": 248,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 1987.0,
+          "pp_tok_s": 225.97,
+          "tg_n": 256,
+          "tg_ms": 3879.8,
+          "tg_tok_s": 65.98,
+          "draft_n": 271,
+          "draft_acc": 241,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_largebatch_mb128_rt16",
+      "cfg": {
+        "label": "v11_largebatch_mb128_rt16",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": 0.6,
+        "p_cold": 0.6,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ng_match": 24,
+        "ng_min": 48,
+        "ng_max": 64
+      },
+      "boot_s": 0.78,
+      "agg_tg_tok_s": 73.39,
+      "edit_tg_tok_s": 139.29,
+      "agg_pp_tok_s": 241.11,
+      "tot_tg_n": 1414,
+      "nvme_mib_per_tok": 15.874,
+      "draft_acc": "1207/1458",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 62020,
+          "misses": 11618,
+          "hit_pct": 84.22,
+          "up_mib": 11489.8
+        },
+        "ubatch_gt8": {
+          "hits": 35974,
+          "misses": 16487,
+          "hit_pct": 68.57,
+          "up_mib": 16135.98
+        },
+        "large_copy_experts": 19911,
+        "large_copy_mib": 6456.59,
+        "direct_io_mib": 22445.15,
+        "t2_hit_pct": 45.32,
+        "t2_ram_mib": 15983.61,
+        "t2_nvme_mib": 22445.15,
+        "pf_hidden_pct": 36.91,
+        "pf_hit_mib": 11593.48,
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 2641.1,
+          "pp_tok_s": 293.82,
+          "tg_n": 256,
+          "tg_ms": 2681.3,
+          "tg_tok_s": 95.47,
+          "draft_n": 289,
+          "draft_acc": 236,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 1948.4,
+          "pp_tok_s": 240.71,
+          "tg_n": 256,
+          "tg_ms": 1663.8,
+          "tg_tok_s": 153.87,
+          "draft_n": 257,
+          "draft_acc": 247,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3414.2,
+          "pp_tok_s": 230.22,
+          "tg_n": 256,
+          "tg_ms": 8816.5,
+          "tg_tok_s": 29.04,
+          "draft_n": 180,
+          "draft_acc": 125,
+          "sample": "\"\"\"Test file_lock.py.\"\"\"\nfrom pathlib import Path\nimport pytest\nfrom lumi.file_lock import exclusive, LockTimeout, _stuck\n\ndef test_exclusiv"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1975.8,
+          "pp_tok_s": 236.36,
+          "tg_n": 134,
+          "tg_ms": 3097.6,
+          "tg_tok_s": 43.26,
+          "draft_n": 229,
+          "draft_acc": 100,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\\\"c"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3511.2,
+          "pp_tok_s": 221.01,
+          "tg_n": 256,
+          "tg_ms": 1726.1,
+          "tg_tok_s": 148.31,
+          "draft_n": 252,
+          "draft_acc": 248,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 1950.5,
+          "pp_tok_s": 230.2,
+          "tg_n": 256,
+          "tg_ms": 1280.3,
+          "tg_tok_s": 199.96,
+          "draft_n": 251,
+          "draft_acc": 251,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_lumi_ngram_tm60_save",
+      "cfg": {
+        "label": "v11_lumi_ngram_tm60_save",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": 0.6,
+        "p_cold": 0.6,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ng_match": 12,
+        "ng_min": 16,
+        "ng_max": 96,
+        "manifest": "/tmp/qwen3_e8rm13_v11_lumi.hotpin",
+        "vram_hotpin": true
+      },
+      "boot_s": 0.77,
+      "agg_tg_tok_s": 73.17,
+      "edit_tg_tok_s": 134.22,
+      "agg_pp_tok_s": 239.21,
+      "tot_tg_n": 1412,
+      "nvme_mib_per_tok": 16.383,
+      "draft_acc": "1217/1744",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 69159,
+          "misses": 10508,
+          "hit_pct": 86.81,
+          "up_mib": 10393.8
+        },
+        "ubatch_gt8": {
+          "hits": 24669,
+          "misses": 17903,
+          "hit_pct": 57.95,
+          "up_mib": 17470.76
+        },
+        "large_copy_experts": 20088,
+        "large_copy_mib": 6513.82,
+        "direct_io_mib": 23133.1,
+        "t2_hit_pct": 42.89,
+        "t2_ram_mib": 14544.5,
+        "t2_nvme_mib": 23133.1,
+        "pf_hidden_pct": 37.98,
+        "pf_hit_mib": 12526.2,
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 2637.0,
+          "pp_tok_s": 294.28,
+          "tg_n": 256,
+          "tg_ms": 2447.8,
+          "tg_tok_s": 104.58,
+          "draft_n": 351,
+          "draft_acc": 242,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 1986.1,
+          "pp_tok_s": 236.14,
+          "tg_n": 256,
+          "tg_ms": 1386.5,
+          "tg_tok_s": 184.63,
+          "draft_n": 250,
+          "draft_acc": 250,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3465.7,
+          "pp_tok_s": 226.8,
+          "tg_n": 256,
+          "tg_ms": 8506.2,
+          "tg_tok_s": 30.1,
+          "draft_n": 265,
+          "draft_acc": 133,
+          "sample": "import os\nimport tempfile\nimport threading\nimport time\nimport pytest\nfrom pathlib import Path\nfrom lumi.file_lock import exclusive, LockTime"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1960.6,
+          "pp_tok_s": 238.19,
+          "tg_n": 132,
+          "tg_ms": 3162.0,
+          "tg_tok_s": 41.75,
+          "draft_n": 288,
+          "draft_acc": 99,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\"co"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3550.4,
+          "pp_tok_s": 218.57,
+          "tg_n": 256,
+          "tg_ms": 1611.8,
+          "tg_tok_s": 158.83,
+          "draft_n": 253,
+          "draft_acc": 250,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 1963.9,
+          "pp_tok_s": 228.63,
+          "tg_n": 256,
+          "tg_ms": 2183.0,
+          "tg_tok_s": 117.27,
+          "draft_n": 337,
+          "draft_acc": 243,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_lumi_hpv2_tm60",
+      "cfg": {
+        "label": "v11_lumi_hpv2_tm60",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": 0.6,
+        "p_cold": 0.6,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ng_match": 12,
+        "ng_min": 16,
+        "ng_max": 96,
+        "manifest": "/tmp/qwen3_e8rm13_v11_lumi.hotpin",
+        "vram_hotpin": true
+      },
+      "boot_s": 1.29,
+      "agg_tg_tok_s": 70.51,
+      "edit_tg_tok_s": 136.81,
+      "agg_pp_tok_s": 224.07,
+      "tot_tg_n": 1407,
+      "nvme_mib_per_tok": 14.437,
+      "draft_acc": "1204/1828",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 66707,
+          "misses": 10621,
+          "hit_pct": 86.27,
+          "up_mib": 10511.61
+        },
+        "ubatch_gt8": {
+          "hits": 29918,
+          "misses": 18199,
+          "hit_pct": 62.18,
+          "up_mib": 17791.45
+        },
+        "large_copy_experts": 25113,
+        "large_copy_mib": 8143.49,
+        "direct_io_mib": 20313.12,
+        "t2_hit_pct": 48.09,
+        "t2_ram_mib": 16337.1,
+        "t2_nvme_mib": 20313.12,
+        "pf_hidden_pct": 39.96,
+        "pf_hit_mib": 12362.41,
+        "vram_hotpin_warm": "1051 Tier-1 GPU VRAM slots (1.00 GiB) from /tmp/qwen3_e8rm13_v11_lumi.hotpin.vram in 469.5 ms (2.12 GiB/s)!",
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 3507.9,
+          "pp_tok_s": 221.22,
+          "tg_n": 256,
+          "tg_ms": 2344.1,
+          "tg_tok_s": 109.21,
+          "draft_n": 359,
+          "draft_acc": 243,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 2022.0,
+          "pp_tok_s": 231.94,
+          "tg_n": 256,
+          "tg_ms": 1354.5,
+          "tg_tok_s": 189.01,
+          "draft_n": 250,
+          "draft_acc": 250,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3561.7,
+          "pp_tok_s": 220.68,
+          "tg_n": 256,
+          "tg_ms": 9314.1,
+          "tg_tok_s": 27.49,
+          "draft_n": 327,
+          "draft_acc": 124,
+          "sample": "\"\"\"Test file_lock.py.\"\"\"\nimport os\nimport tempfile\nimport time\nimport threading\nimport pytest\n\nfrom lumi.file_lock import exclusive, LockTim"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1950.3,
+          "pp_tok_s": 239.45,
+          "tg_n": 127,
+          "tg_ms": 3156.3,
+          "tg_tok_s": 40.24,
+          "draft_n": 302,
+          "draft_acc": 94,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\\\"c"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3569.5,
+          "pp_tok_s": 217.4,
+          "tg_n": 256,
+          "tg_ms": 1597.3,
+          "tg_tok_s": 160.27,
+          "draft_n": 253,
+          "draft_acc": 250,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 2004.2,
+          "pp_tok_s": 224.03,
+          "tg_n": 256,
+          "tg_ms": 2189.0,
+          "tg_tok_s": 116.95,
+          "draft_n": 337,
+          "draft_acc": 243,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_lumi_hpv2_cc35",
+      "cfg": {
+        "label": "v11_lumi_hpv2_cc35",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": null,
+        "p_cold": 0.35,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ng_match": 12,
+        "ng_min": 16,
+        "ng_max": 96,
+        "manifest": "/tmp/qwen3_e8rm13_v11_lumi.hotpin",
+        "vram_hotpin": true
+      },
+      "boot_s": 1.29,
+      "agg_tg_tok_s": 70.06,
+      "edit_tg_tok_s": 124.29,
+      "agg_pp_tok_s": 250.88,
+      "tot_tg_n": 1415,
+      "nvme_mib_per_tok": 11.817,
+      "draft_acc": "1215/1758",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 66807,
+          "misses": 10646,
+          "hit_pct": 86.25,
+          "up_mib": 10514.78
+        },
+        "ubatch_gt8": {
+          "hits": 26924,
+          "misses": 21614,
+          "hit_pct": 55.47,
+          "up_mib": 21086.3
+        },
+        "large_copy_experts": 23085,
+        "large_copy_mib": 7490.21,
+        "direct_io_mib": 16721.26,
+        "t2_hit_pct": 52.12,
+        "t2_ram_mib": 16509.33,
+        "t2_nvme_mib": 16721.26,
+        "pf_hidden_pct": 47.33,
+        "pf_hit_mib": 14501.14,
+        "vram_hotpin_warm": "1051 Tier-1 GPU VRAM slots (1.00 GiB) from /tmp/qwen3_e8rm13_v11_lumi.hotpin.vram in 467.8 ms (2.13 GiB/s)!",
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 3142.8,
+          "pp_tok_s": 246.92,
+          "tg_n": 256,
+          "tg_ms": 2641.2,
+          "tg_tok_s": 96.92,
+          "draft_n": 360,
+          "draft_acc": 241,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 1869.4,
+          "pp_tok_s": 250.89,
+          "tg_n": 256,
+          "tg_ms": 1513.3,
+          "tg_tok_s": 169.17,
+          "draft_n": 250,
+          "draft_acc": 250,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3225.2,
+          "pp_tok_s": 243.71,
+          "tg_n": 256,
+          "tg_ms": 8774.9,
+          "tg_tok_s": 29.17,
+          "draft_n": 267,
+          "draft_acc": 129,
+          "sample": "import pytest\nimport os\nimport tempfile\nimport threading\nimport time\n\ndef test_lock_acquisition_and_release():\n    # Test normal exclusive l"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1709.1,
+          "pp_tok_s": 273.24,
+          "tg_n": 135,
+          "tg_ms": 3183.2,
+          "tg_tok_s": 42.41,
+          "draft_n": 291,
+          "draft_acc": 102,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\"co"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3120.6,
+          "pp_tok_s": 248.67,
+          "tg_n": 256,
+          "tg_ms": 1714.0,
+          "tg_tok_s": 149.35,
+          "draft_n": 253,
+          "draft_acc": 250,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 1772.5,
+          "pp_tok_s": 253.31,
+          "tg_n": 256,
+          "tg_ms": 2370.2,
+          "tg_tok_s": 108.01,
+          "draft_n": 337,
+          "draft_acc": 243,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_5090_tiny_t1_ub16",
+      "cfg": {
+        "label": "v11_5090_tiny_t1_ub16",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": 0.6,
+        "p_cold": 0.6,
+        "t1_mib": 192,
+        "t2_mib": 1152,
+        "ub": 16,
+        "ng_match": 24,
+        "ng_min": 48,
+        "ng_max": 64,
+        "manifest": "/tmp/qwen3_e8rm13_v11_lumi.hotpin",
+        "vram_hotpin": true
+      },
+      "boot_s": 1.04,
+      "agg_tg_tok_s": 35.73,
+      "edit_tg_tok_s": 49.58,
+      "agg_pp_tok_s": 72.1,
+      "tot_tg_n": 1409,
+      "nvme_mib_per_tok": 13.937,
+      "draft_acc": "1230/1581",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 7984,
+          "misses": 51311,
+          "hit_pct": 13.46,
+          "up_mib": 48943.2
+        },
+        "ubatch_gt8": {
+          "hits": 6203,
+          "misses": 238446,
+          "hit_pct": 2.54,
+          "up_mib": 226337.41
+        },
+        "large_copy_experts": 0,
+        "large_copy_mib": 0.0,
+        "direct_io_mib": 19637.01,
+        "t2_hit_pct": 91.28,
+        "t2_ram_mib": 197920.78,
+        "t2_nvme_mib": 19637.01,
+        "pf_hidden_pct": 74.77,
+        "pf_hit_mib": 57722.81,
+        "vram_hotpin_warm": "194 Tier-1 GPU VRAM slots (0.18 GiB) from /tmp/qwen3_e8rm13_v11_lumi.hotpin.vram in 115.3 ms (1.59 GiB/s)!",
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 9432.0,
+          "pp_tok_s": 82.27,
+          "tg_n": 256,
+          "tg_ms": 4592.7,
+          "tg_tok_s": 55.74,
+          "draft_n": 256,
+          "draft_acc": 241,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 6565.8,
+          "pp_tok_s": 71.43,
+          "tg_n": 256,
+          "tg_ms": 5252.7,
+          "tg_tok_s": 48.74,
+          "draft_n": 258,
+          "draft_acc": 247,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 11336.5,
+          "pp_tok_s": 69.33,
+          "tg_n": 256,
+          "tg_ms": 11848.7,
+          "tg_tok_s": 21.61,
+          "draft_n": 260,
+          "draft_acc": 159,
+          "sample": "\"\"\"Test file_lock.py.\"\"\"\nfrom pathlib import Path\nimport pytest\nfrom lumi.file_lock import exclusive, LockTimeout, _stuck\nfrom lumi.file_loc"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 6571.2,
+          "pp_tok_s": 71.07,
+          "tg_n": 129,
+          "tg_ms": 6929.0,
+          "tg_tok_s": 18.62,
+          "draft_n": 269,
+          "draft_acc": 92,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\\\"c"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 10977.5,
+          "pp_tok_s": 70.69,
+          "tg_n": 256,
+          "tg_ms": 6214.7,
+          "tg_tok_s": 41.19,
+          "draft_n": 287,
+          "draft_acc": 240,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 6752.0,
+          "pp_tok_s": 66.5,
+          "tg_n": 256,
+          "tg_ms": 4591.4,
+          "tg_tok_s": 55.76,
+          "draft_n": 251,
+          "draft_acc": 251,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_ub128_hpv2_tm60",
+      "cfg": {
+        "label": "v11_ub128_hpv2_tm60",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": 0.6,
+        "p_cold": 0.6,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ub": 128,
+        "ng_match": 24,
+        "ng_min": 48,
+        "ng_max": 64,
+        "manifest": "/tmp/qwen3_e8rm13_v11_lumi.hotpin",
+        "vram_hotpin": true
+      },
+      "boot_s": 1.04,
+      "agg_tg_tok_s": 74.16,
+      "edit_tg_tok_s": 136.01,
+      "agg_pp_tok_s": 250.82,
+      "tot_tg_n": 1408,
+      "nvme_mib_per_tok": 5.145,
+      "draft_acc": "1203/1506",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 72431,
+          "misses": 10634,
+          "hit_pct": 87.2,
+          "up_mib": 10536.61
+        },
+        "ubatch_gt8": {
+          "hits": 48330,
+          "misses": 49649,
+          "hit_pct": 49.33,
+          "up_mib": 48776.59
+        },
+        "large_copy_experts": 0,
+        "large_copy_mib": 0.0,
+        "direct_io_mib": 7243.57,
+        "t2_hit_pct": 78.28,
+        "t2_ram_mib": 24513.92,
+        "t2_nvme_mib": 7243.57,
+        "pf_hidden_pct": 79.66,
+        "pf_hit_mib": 27555.71,
+        "vram_hotpin_warm": "194 Tier-1 GPU VRAM slots (0.18 GiB) from /tmp/qwen3_e8rm13_v11_lumi.hotpin.vram in 55.7 ms (3.30 GiB/s)!",
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 3406.8,
+          "pp_tok_s": 227.78,
+          "tg_n": 256,
+          "tg_ms": 2522.6,
+          "tg_tok_s": 101.48,
+          "draft_n": 291,
+          "draft_acc": 235,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 1761.0,
+          "pp_tok_s": 266.32,
+          "tg_n": 256,
+          "tg_ms": 1692.0,
+          "tg_tok_s": 151.3,
+          "draft_n": 257,
+          "draft_acc": 247,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3078.0,
+          "pp_tok_s": 255.36,
+          "tg_n": 256,
+          "tg_ms": 8283.4,
+          "tg_tok_s": 30.91,
+          "draft_n": 178,
+          "draft_acc": 128,
+          "sample": "\"\"\"Test file_lock.py.\"\"\"\nimport pytest\nimport os\nimport tempfile\nimport time\nimport threading\nfrom pathlib import Path\nfrom lumi.file_lock i"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1769.5,
+          "pp_tok_s": 263.92,
+          "tg_n": 128,
+          "tg_ms": 3174.6,
+          "tg_tok_s": 40.32,
+          "draft_n": 280,
+          "draft_acc": 94,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\\\"c"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3024.8,
+          "pp_tok_s": 256.54,
+          "tg_n": 256,
+          "tg_ms": 1888.4,
+          "tg_tok_s": 135.57,
+          "draft_n": 249,
+          "draft_acc": 248,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 1803.0,
+          "pp_tok_s": 249.03,
+          "tg_n": 256,
+          "tg_ms": 1425.9,
+          "tg_tok_s": 179.53,
+          "draft_n": 251,
+          "draft_acc": 251,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    },
+    {
+      "label": "v11_ub128_hpv2_cc35",
+      "cfg": {
+        "label": "v11_ub128_hpv2_cc35",
+        "max_batch": 128,
+        "reader_threads": 16,
+        "target_mass": null,
+        "p_cold": 0.35,
+        "t1_mib": 1024,
+        "t2_mib": 1152,
+        "ub": 128,
+        "ng_match": 24,
+        "ng_min": 48,
+        "ng_max": 64,
+        "manifest": "/tmp/qwen3_e8rm13_v11_lumi.hotpin",
+        "vram_hotpin": true
+      },
+      "boot_s": 1.3,
+      "agg_tg_tok_s": 64.85,
+      "edit_tg_tok_s": 109.23,
+      "agg_pp_tok_s": 228.44,
+      "tot_tg_n": 1412,
+      "nvme_mib_per_tok": 4.912,
+      "draft_acc": "1174/1417",
+      "stats": {
+        "ubatch_le8": {
+          "hits": 77492,
+          "misses": 11826,
+          "hit_pct": 86.76,
+          "up_mib": 11753.68
+        },
+        "ubatch_gt8": {
+          "hits": 50664,
+          "misses": 59972,
+          "hit_pct": 45.79,
+          "up_mib": 58984.07
+        },
+        "large_copy_experts": 0,
+        "large_copy_mib": 0.0,
+        "direct_io_mib": 6935.55,
+        "t2_hit_pct": 81.73,
+        "t2_ram_mib": 29038.55,
+        "t2_nvme_mib": 6935.55,
+        "pf_hidden_pct": 83.74,
+        "pf_hit_mib": 34763.65,
+        "vram_hotpin_warm": "1051 Tier-1 GPU VRAM slots (1.00 GiB) from /tmp/qwen3_e8rm13_v11_lumi.hotpin.vram in 463.7 ms (2.15 GiB/s)!",
+        "reader_threads": 16
+      },
+      "prompts": [
+        {
+          "name": "lumi_edit_filelock",
+          "pp_n": 776,
+          "pp_ms": 3387.6,
+          "pp_tok_s": 229.07,
+          "tg_n": 256,
+          "tg_ms": 2807.3,
+          "tg_tok_s": 91.19,
+          "draft_n": 290,
+          "draft_acc": 235,
+          "sample": "def exclusive(path: Path, *, wait: float | None = None, required: bool = False, retry_backoff: bool = False) -> Iterator[bool]:\n    if wait "
+        },
+        {
+          "name": "lumi_edit_events_cls",
+          "pp_n": 469,
+          "pp_ms": 2028.5,
+          "pp_tok_s": 231.2,
+          "tg_n": 256,
+          "tg_ms": 1960.3,
+          "tg_tok_s": 130.59,
+          "draft_n": 257,
+          "draft_acc": 247,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        },
+        {
+          "name": "lumi_greenfield_tests",
+          "pp_n": 786,
+          "pp_ms": 3533.4,
+          "pp_tok_s": 222.45,
+          "tg_n": 256,
+          "tg_ms": 9591.9,
+          "tg_tok_s": 26.69,
+          "draft_n": 151,
+          "draft_acc": 104,
+          "sample": "\"\"\"Test file_lock.py.\"\"\"\nimport os\nimport tempfile\nimport time\nimport threading\nimport pytest\nfrom pathlib import Path\nfrom lumi.file_lock i"
+        },
+        {
+          "name": "lumi_tool_call_json",
+          "pp_n": 467,
+          "pp_ms": 1922.0,
+          "pp_tok_s": 242.98,
+          "tg_n": 132,
+          "tg_ms": 2808.3,
+          "tg_tok_s": 47.0,
+          "draft_n": 196,
+          "draft_acc": 99,
+          "sample": "{\n  \"tool\": \"add\",\n  \"path\": \"lumi/events.py\",\n  \"old_text\": \"def make_command(cmd_type: ClientCommand, **payload) -> dict:\\n    return {\"co"
+        },
+        {
+          "name": "lumi_warm_edit_lock",
+          "pp_n": 776,
+          "pp_ms": 3365.8,
+          "pp_tok_s": 230.55,
+          "tg_n": 256,
+          "tg_ms": 2100.6,
+          "tg_tok_s": 121.87,
+          "draft_n": 252,
+          "draft_acc": 248,
+          "sample": "\"\"\"A lock shared by every Lumi process that appends to the same file set.\"\"\"\nfrom __future__ import annotations\nimport errno, logging, math,"
+        },
+        {
+          "name": "lumi_warm_edit_events",
+          "pp_n": 449,
+          "pp_ms": 2060.3,
+          "pp_tok_s": 217.93,
+          "tg_n": 256,
+          "tg_ms": 2506.3,
+          "tg_tok_s": 102.14,
+          "draft_n": 271,
+          "draft_acc": 241,
+          "sample": "\"\"\"Shared event protocol between engine and client.\"\"\"\nfrom enum import Enum\n\nBACKEND_TEXT_DELTA = \"text.delta\"\nBACKEND_TOOL_CALL = \"tool_ca"
+        }
+      ]
+    }
+  ]
+}
