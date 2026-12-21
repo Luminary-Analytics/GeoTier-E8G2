@@ -1,19 +1,21 @@
-# GeoTier-E8G2: Universal 4 KB Codebook 2-Bit Compression & Single-GPU NVMe Serving for Frontier MoEs (7B → 2.8T)
+# GeoTier-E8G2: Universal 4 KB Codebook 2-Bit & 1.69-Bit Compression from 7B to 2.8T Frontier MoEs
 
-[![Paper (Zenodo Concept DOI)](https://img.shields.io/badge/Paper-Zenodo%20v8.0-blue)](https://doi.org/10.5281/zenodo.25259531)
-[![Hugging Face 2.8T E8RM-13 (599.7 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Pro%20E8RM13%20(599.7GB)-brightgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF)
-[![Hugging Face 2.8T E8G2 (727.3 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Pro%20E8G2%20(727.3GB)-yellow)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8G2-GGUF)
+[![Paper (Zenodo v12.3)](https://img.shields.io/badge/Paper-Zenodo%20v12.3-blue)](https://doi.org/10.5281/zenodo.25502027)
+[![Hugging Face 2.8T Coder v2 (239 GB / 383 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Coder%20v2%20(239GB%20%7C%20383GB)-brightgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF)
+[![Hugging Face 30B Qwen3 (7.2 GB)](https://img.shields.io/badge/HuggingFace-Qwen3--30B--A3B%20E8RM13%20(7.2GB)-teal)](https://huggingface.co/LuminaryAnalytics/Qwen3-30B-A3B-E8RM13-GGUF)
+[![Hugging Face 2.8T Full E8RM-13 (599.7 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Full%20E8RM13%20(599.7GB)-yellowgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF)
+[![Prebuilt Release v12.2](https://img.shields.io/badge/Release-v12.2%20Prebuilt%20Binaries-orange)](https://github.com/Luminary-Analytics/GeoTier-E8G2/releases/tag/v12.2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), and the GeoTier v10.0 runtime stack** by [Luminary Analytics](https://thedataforge.ai).  
-> Run **2.8T `moonshotai/Kimi-K3.1-Pro`** (104B active, compressed **`5.45 TB → 599.66 GB`** with native `GGML_TYPE_E8RM13`) live off bare-metal local NVMe SSD at **`13.39 tok/s` peak (`13.21 tok/s` warm, `9.37 tok/s` agg) under a strict 32 GB RTX 5090 VRAM cap** and **`15.09 tok/s` agg / `20.76 tok/s` warm on a single 96 GB Blackwell GPU** (or as low as **`0.551 GiB/tok` NVMe — 5.0× less SSD I/O than v7.1**)!
+> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), `GeoTier-DomainCarve` (`v2` XTML-protected), and the GeoTier `v12.3` runtime stack** by [Luminary Analytics](https://thedataforge.ai).  
+> Compress **2.8T `moonshotai/Kimi-K3.1-Pro`** **23.4× smaller than BF16** down to **239.23 GB (`336E-v2`)** and **383.40 GB (`560E-v2`)** — running at **`33.02 tok/s` peak on 1× 96 GB Blackwell**, **`19.04 tok/s` peak under a strict 32 GB RTX 5090 cap** (`0.007 GiB/t` NVMe), and **`15.34–16.98 tok/s` (`0.000 GiB/t` SSD) on a 256 GB Mac Studio M3 Ultra** (verified live in **Lumi** with 3 parallel native OpenAI tool calls, multi-bug `file_edit`, `3/3 pytest`, and `LEAKED_XTML_DELTAS=0`), plus **7.21 GB `Qwen3-30B-A3B-E8RM13`** at **`1,514 tok/s` prefill & `97–102 tok/s` live chat decode**!
 
 ### Repository Layout
-- `build_llama_cpp_e8g2.sh` & `Dockerfile` — 1-command build of upstream `llama.cpp` with all E8G2 / E8RM-13 + GeoTier v10.0 patchers (`--cuda`, `--metal`, `--cpu`).
-- `runtime/` — Native `GGML_TYPE_E8G2` (`2.0625 bpw`) and **`GGML_TYPE_E8RM13` (`1.6875 bpw`)** (ARM NEON SDOT, AVX2, Metal, fused `gate+up+GLU` CUDA `sm_120`), `e8g2_pack_cuda.cu` & `e8rm13_pack_cuda.cu` (`MXFP4→E8G2/E8RM-13` transcoders), `GeoTier-VRAMCache`, `GeoTier-2TierCache` (`crf_admit` + Zero-Copy `CUDA_Host` + `2 MiB` blocks), `GeoTier-LookaheadPrefetch`, `GeoTier-CacheConsensus`, **`GeoTier-TargetMass`**, **`GeoTier-HotPin v2` (Direct Tier-1 VRAM Pre-Warming)**, and `GeoTier-IoUring` + Zero-Memcpy Direct-to-RAM.
+- `build_llama_cpp_e8g2.sh` & `Dockerfile` — 1-command build of upstream `llama.cpp` with all `E8G2` / `E8RM-13` + GeoTier `v12.3` patchers (`--cuda`, `--metal`, `--cpu`), plus prebuilt binaries on [GitHub Releases](https://github.com/Luminary-Analytics/GeoTier-E8G2/releases/tag/v12.2) and automated multi-platform CI in `.github/workflows/release-geotier.yml`.
+- `runtime/` — Native `GGML_TYPE_E8G2` (`2.0625 bpw`) and **`GGML_TYPE_E8RM13` (`1.6875 bpw`)** (ARM NEON SDOT, AVX2, `v12.2` tiled Metal `simdgroup_matrix` [`3.01×` prefill], zero-sync `ne2<=128` + `TILE_N=8` fused CUDA `sm_120`), `e8g2_pack_cuda.cu` & `e8rm13_pack_cuda.cu`, multi-split bit-exact **`carve_moe_gguf.py`**, XTML agentic trace collector **`collect_kimi_xtml_agentic_trace.py`**, `GeoTier-VRAMCache`, `GeoTier-2TierCache` (`crf_admit` + Zero-Copy `CUDA_Host` + `2 MiB` blocks), `GeoTier-LookaheadPrefetch`, `GeoTier-CacheConsensus`, `GeoTier-TargetMass`, `GeoTier-HotPin v2`, and `GeoTier-IoUring`.
 - `upstream_pr/` — Standalone single-file `ggml-org/llama.cpp` PR #1 patch (`geotier_2tier_cache_upstream.patch`) and benchmarks.
-- `benchmarks/` — Reproducible benchmark scripts and verified JSON logs (164 HumanEval, 100 GSM8K, bare-metal NVMe sweeps, live 2.8T Kimi runs).
-- `paper/` — Full 21-page v8.0 technical report (`geotier_e8g2_paper.pdf` + LaTeX source & figures).
+- `benchmarks/` — Reproducible benchmark scripts and verified JSON logs (164 HumanEval, 100 GSM8K, bare-metal NVMe sweeps, live 2.8T Kimi Blackwell / 5090 / Mac Studio runs).
+- `paper/` — Full 25-page **`v12.3`** technical report (`geotier_e8g2_paper.pdf` + LaTeX source & figures; [Zenodo v12.3](https://doi.org/10.5281/zenodo.25502027), [Concept DOI](https://doi.org/10.5281/zenodo.25259531)).
 
 ---
 
