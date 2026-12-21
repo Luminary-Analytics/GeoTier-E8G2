@@ -1,0 +1,306 @@
+name: Release GeoTier Prebuilt Binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach binaries & manifest to (e.g. v12.2)"
+        required: true
+        default: "v12.2"
+      cuda_archs:
+        description: "CUDA architectures to compile (e.g. 86;89;90;120)"
+        required: false
+        default: "86;89;90;120"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  LLAMA_CPP_REF: "98c03e148c97f481373e906b16e7d29e02933613"
+
+jobs:
+  resolve-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      cuda_archs: ${{ steps.tag.outputs.cuda_archs }}
+    steps:
+      - id: tag
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+            echo "cuda_archs=${{ github.event.inputs.cuda_archs }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "cuda_archs=86;89;90;120" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-darwin-arm64-metal:
+    needs: resolve-tag
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch & build static macOS arm64 Metal llama-server
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/llama-cpp-e8g2"
+          mkdir -p "$OUT_DIR"
+          git -C "$OUT_DIR" init -q
+          git -C "$OUT_DIR" remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C "$OUT_DIR" fetch --depth 1 origin "${LLAMA_CPP_REF}"
+          git -C "$OUT_DIR" checkout -q FETCH_HEAD
+
+          cp runtime/ggml-e8g2-cb.h "$OUT_DIR/ggml/src/ggml-e8g2-cb.h"
+          cp runtime/e8g2_cb.h "$OUT_DIR/ggml/src/ggml-metal/kernels/e8g2_cb.h"
+          cp runtime/e8g2_cb.h "$OUT_DIR/ggml/src/ggml-cuda/e8g2_cb.h"
+          for s in \
+            apply_e8g2_core_cpu.py apply_e8g2_gpu.py apply_e8g2_gguf_py.py \
+            apply_geotier_nucleus.py apply_geotier_batch_consensus.py \
+            apply_geotier_prefetch_telemetry.py apply_geotier_vram_cache.py \
+            apply_geotier_2tier_cache.py apply_geotier_prefetch.py \
+            apply_geotier_cache_consensus.py apply_geotier_hotpin.py \
+            apply_geotier_iouring.py apply_geotier_target_mass.py \
+            apply_geotier_vram_hotpin.py apply_e8rm13_core_cpu.py \
+            apply_e8rm13_gpu.py apply_e8rm13_tiled_v12_2.py \
+            apply_geotier_v11_large_batch_rs.py; do
+            [[ -f "runtime/$s" ]] && python3 "runtime/$s" "$OUT_DIR"
+          done
+
+          cmake -S "$OUT_DIR" -B "$OUT_DIR/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_OPENSSL=OFF \
+            -DLLAMA_CURL=OFF \
+            -DGGML_METAL=ON \
+            -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DLLAMA_BUILD_TESTS=ON
+          cmake --build "$OUT_DIR/build" --target llama-server test-quantize-fns -j "$(sysctl -n hw.ncpu)"
+          "$OUT_DIR/build/bin/test-quantize-fns"
+          otool -L "$OUT_DIR/build/bin/llama-server"
+
+          TAG="${{ needs.resolve-tag.outputs.tag }}"
+          ASSET="geotier-${TAG}-darwin-arm64-metal.tar.gz"
+          STAGE="$RUNNER_TEMP/stage-darwin-arm64-metal"
+          mkdir -p "$STAGE"
+          cp "$OUT_DIR/build/bin/llama-server" "$STAGE/llama-server"
+          chmod +x "$STAGE/llama-server"
+          tar -czf "$RUNNER_TEMP/$ASSET" -C "$STAGE" llama-server
+
+          SHA="$(shasum -a 256 "$RUNNER_TEMP/$ASSET" | awk '{print $1}')"
+          SIZE="$(stat -f%z "$RUNNER_TEMP/$ASSET")"
+          cat > "$RUNNER_TEMP/meta-darwin-arm64-metal.json" <<EOF
+          {
+            "platform_key": "darwin-arm64-metal",
+            "filename": "${ASSET}",
+            "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}",
+            "sha256": "${SHA}",
+            "size": ${SIZE}
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-darwin-arm64-metal
+          path: |
+            ${{ runner.temp }}/geotier-*-darwin-arm64-metal.tar.gz
+            ${{ runner.temp }}/meta-darwin-arm64-metal.json
+
+  build-linux-x86_64-cuda:
+    needs: resolve-tag
+    runs-on: ubuntu-24.04
+    container:
+      image: nvidia/cuda:12.8.1-devel-ubuntu24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            cmake ninja-build git python3 ca-certificates
+      - name: Patch & build static Linux x86_64 CUDA llama-server
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/llama-cpp-e8g2"
+          mkdir -p "$OUT_DIR"
+          git -C "$OUT_DIR" init -q
+          git -C "$OUT_DIR" remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C "$OUT_DIR" fetch --depth 1 origin "${LLAMA_CPP_REF}"
+          git -C "$OUT_DIR" checkout -q FETCH_HEAD
+
+          cp runtime/ggml-e8g2-cb.h "$OUT_DIR/ggml/src/ggml-e8g2-cb.h"
+          cp runtime/e8g2_cb.h "$OUT_DIR/ggml/src/ggml-metal/kernels/e8g2_cb.h"
+          cp runtime/e8g2_cb.h "$OUT_DIR/ggml/src/ggml-cuda/e8g2_cb.h"
+          for s in \
+            apply_e8g2_core_cpu.py apply_e8g2_gpu.py apply_e8g2_gguf_py.py \
+            apply_geotier_nucleus.py apply_geotier_batch_consensus.py \
+            apply_geotier_prefetch_telemetry.py apply_geotier_vram_cache.py \
+            apply_geotier_2tier_cache.py apply_geotier_prefetch.py \
+            apply_geotier_cache_consensus.py apply_geotier_hotpin.py \
+            apply_geotier_iouring.py apply_geotier_target_mass.py \
+            apply_geotier_vram_hotpin.py apply_e8rm13_core_cpu.py \
+            apply_e8rm13_gpu.py apply_e8rm13_tiled_v12_2.py \
+            apply_geotier_v11_large_batch_rs.py; do
+            [[ -f "runtime/$s" ]] && python3 "runtime/$s" "$OUT_DIR"
+          done
+
+          cmake -G Ninja -S "$OUT_DIR" -B "$OUT_DIR/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_OPENSSL=OFF \
+            -DLLAMA_CURL=OFF \
+            -DGGML_CUDA=ON \
+            -DGGML_STATIC=ON \
+            -DCMAKE_CUDA_ARCHITECTURES="${{ needs.resolve-tag.outputs.cuda_archs }}" \
+            -DLLAMA_BUILD_TESTS=ON
+          cmake --build "$OUT_DIR/build" --target llama-server test-quantize-fns -j "$(nproc)"
+          "$OUT_DIR/build/bin/test-quantize-fns"
+
+          TAG="${{ needs.resolve-tag.outputs.tag }}"
+          ASSET="geotier-${TAG}-linux-x86_64-cuda.tar.gz"
+          STAGE="$RUNNER_TEMP/stage-linux-x86_64-cuda"
+          mkdir -p "$STAGE"
+          cp "$OUT_DIR/build/bin/llama-server" "$STAGE/llama-server"
+          chmod +x "$STAGE/llama-server"
+          tar -czf "$RUNNER_TEMP/$ASSET" -C "$STAGE" llama-server
+
+          SHA="$(sha256sum "$RUNNER_TEMP/$ASSET" | awk '{print $1}')"
+          SIZE="$(stat -c%s "$RUNNER_TEMP/$ASSET")"
+          cat > "$RUNNER_TEMP/meta-linux-x86_64-cuda.json" <<EOF
+          {
+            "platform_key": "linux-x86_64-cuda",
+            "filename": "${ASSET}",
+            "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}",
+            "sha256": "${SHA}",
+            "size": ${SIZE}
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-linux-x86_64-cuda
+          path: |
+            ${{ runner.temp }}/geotier-*-linux-x86_64-cuda.tar.gz
+            ${{ runner.temp }}/meta-linux-x86_64-cuda.json
+
+  build-win32-x86_64-cuda:
+    needs: resolve-tag
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CUDA Toolkit 12.8
+        uses: Jimver/cuda-toolkit@v0.2.26
+        with:
+          cuda: "12.8.1"
+          sub-packages: '["nvcc", "cublas_dev", "cudart", "curand_dev", "visual_studio_integration"]'
+      - name: Patch & build Windows x86_64 CUDA llama-server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $OutDir = Join-Path $env:RUNNER_TEMP "llama-cpp-e8g2"
+          New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+          git -C $OutDir init -q
+          git -C $OutDir remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C $OutDir fetch --depth 1 origin $env:LLAMA_CPP_REF
+          git -C $OutDir checkout -q FETCH_HEAD
+
+          Copy-Item runtime/ggml-e8g2-cb.h "$OutDir/ggml/src/ggml-e8g2-cb.h"
+          Copy-Item runtime/e8g2_cb.h "$OutDir/ggml/src/ggml-metal/kernels/e8g2_cb.h"
+          Copy-Item runtime/e8g2_cb.h "$OutDir/ggml/src/ggml-cuda/e8g2_cb.h"
+          $scripts = @(
+            "apply_e8g2_core_cpu.py", "apply_e8g2_gpu.py", "apply_e8g2_gguf_py.py",
+            "apply_geotier_nucleus.py", "apply_geotier_batch_consensus.py",
+            "apply_geotier_prefetch_telemetry.py", "apply_geotier_vram_cache.py",
+            "apply_geotier_2tier_cache.py", "apply_geotier_prefetch.py",
+            "apply_geotier_cache_consensus.py", "apply_geotier_hotpin.py",
+            "apply_geotier_iouring.py", "apply_geotier_target_mass.py",
+            "apply_geotier_vram_hotpin.py", "apply_e8rm13_core_cpu.py",
+            "apply_e8rm13_gpu.py", "apply_e8rm13_tiled_v12_2.py",
+            "apply_geotier_v11_large_batch_rs.py"
+          )
+          foreach ($s in $scripts) {
+            if (Test-Path "runtime/$s") { python "runtime/$s" $OutDir }
+          }
+
+          cmake -S $OutDir -B "$OutDir/build" -A x64 `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DLLAMA_OPENSSL=OFF `
+            -DLLAMA_CURL=OFF `
+            -DGGML_CUDA=ON `
+            -DCMAKE_CUDA_ARCHITECTURES="${{ needs.resolve-tag.outputs.cuda_archs }}" `
+            -DLLAMA_BUILD_TESTS=ON
+          cmake --build "$OutDir/build" --config Release --target llama-server test-quantize-fns -j $env:NUMBER_OF_PROCESSORS
+          & "$OutDir/build/bin/Release/test-quantize-fns.exe"
+
+          $Tag = "${{ needs.resolve-tag.outputs.tag }}"
+          $Asset = "geotier-$Tag-win32-x86_64-cuda.zip"
+          $Stage = Join-Path $env:RUNNER_TEMP "stage-win32-x86_64-cuda"
+          New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+          Copy-Item "$OutDir/build/bin/Release/llama-server.exe" "$Stage/llama-server.exe"
+          foreach ($dll in @("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll")) {
+            Get-ChildItem "$env:CUDA_PATH/bin/$dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
+          }
+          $ZipPath = Join-Path $env:RUNNER_TEMP $Asset
+          Compress-Archive -Path "$Stage/*" -DestinationPath $ZipPath -Force
+
+          $Sha = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToLower()
+          $Size = (Get-Item $ZipPath).Length
+          @{
+            platform_key = "win32-x86_64-cuda"
+            filename     = $Asset
+            url          = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$Asset"
+            sha256       = $Sha
+            size         = $Size
+          } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $env:RUNNER_TEMP "meta-win32-x86_64-cuda.json") -Encoding UTF8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-win32-x86_64-cuda
+          path: |
+            ${{ runner.temp }}/geotier-*-win32-x86_64-cuda.zip
+            ${{ runner.temp }}/meta-win32-x86_64-cuda.json
+
+  publish-release:
+    needs: [resolve-tag, build-darwin-arm64-metal, build-linux-x86_64-cuda, build-win32-x86_64-cuda]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate geotier-manifest.json and upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, json, os
+          tag = os.environ["TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          assets = {}
+          for p in sorted(glob.glob("dist/meta-*.json")):
+              meta = json.loads(open(p, encoding="utf-8-sig").read())
+              key = meta.pop("platform_key")
+              assets[key] = meta
+          manifest = {"version": tag, "repo": repo, "assets": assets}
+          with open("dist/geotier-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "GeoTier ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            dist/geotier-*.tar.gz \
+            dist/geotier-*.zip \
+            dist/geotier-manifest.json \
+            --clobber

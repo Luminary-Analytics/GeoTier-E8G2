@@ -418,7 +418,7 @@ __global__ void mul_mat_id_e8rm13_grouped_kernel(
 
     __shared__ uint16_t s_cb[256 * 8];
     for (int i = tid; i < 256 * 8; i += NWARPS * 32) {
-        s_cb[i] = d_e8rm13_cb_u16[i];
+        s_cb[i] = d_e8rm13_cb_f16[i];
     }
     // Shared rotated activations for this expert tile: TILE_N x 256 floats (8 KiB!)
     __shared__ float s_xr[TILE_N][256];
