@@ -86,6 +86,9 @@ fi
 if [[ -f "${RUNTIME_DIR}/apply_e8rm13_gpu.py" ]]; then
   python3 "${RUNTIME_DIR}/apply_e8rm13_gpu.py" "${OUT_DIR}"
 fi
+if [[ -f "${RUNTIME_DIR}/apply_e8rm13_tiled_v12_2.py" ]]; then
+  python3 "${RUNTIME_DIR}/apply_e8rm13_tiled_v12_2.py" "${OUT_DIR}"
+fi
 if [[ -f "${RUNTIME_DIR}/apply_geotier_v11_large_batch_rs.py" ]]; then
   python3 "${RUNTIME_DIR}/apply_geotier_v11_large_batch_rs.py" "${OUT_DIR}"
 fi
