@@ -1,0 +1,174 @@
+{
+  "results": [
+    {
+      "label": "v12_1_336e_rs128_vramfirst",
+      "cfg": {
+        "label": "v12_1_336e_rs128_vramfirst",
+        "t1_mib": 56320,
+        "t2_mib": 184320,
+        "ub": 512,
+        "max_batch": 128,
+        "rs_ngram_max": 128,
+        "target_mass": null,
+        "p_cold": 0.35,
+        "p_vram": 0.99,
+        "p_ram": 0.4,
+        "p_shared": 0.35,
+        "manifest": "/tmp/kimi_carve_336_96g.hotpin",
+        "vram_hotpin": true,
+        "hotpin_max_mib": 184320
+      },
+      "boot_s": 58.62,
+      "vram_mib": 96111,
+      "agg6_tok_s": 20.207,
+      "warm_tok_s": 28.482,
+      "peak_tok_s": 29.163,
+      "turn1_tok_s": 7.475,
+      "lumi128_tok_s": 22.991,
+      "sync_nvme_gib": 11.97,
+      "sync_nvme_gib_per_tok": 0.016,
+      "draft_acc": "656/768",
+      "stats": {
+        "small": {
+          "hits": 190081,
+          "misses": 20544,
+          "hit_pct": 90.25,
+          "up_mib": 136505.25
+        },
+        "large": {
+          "hits": 77372,
+          "misses": 55094,
+          "hit_pct": 58.41,
+          "up_mib": 366073.8
+        },
+        "large_copy_mib": 137070.04,
+        "spec_checkpoints": 0,
+        "direct_io_mib": 12258.65,
+        "t2_hit_pct": 98.36,
+        "t2_ram_mib": 641283.39,
+        "t2_nvme_mib": 12258.65,
+        "vram_hotpin_warm": "230 Tier-1 GPU VRAM slots (1.49 GiB) from /tmp/kimi_carve_336_96g.hotpin.vram in 40.9 ms (36.47 GiB/s)!",
+        "ram_hotpin_warm": "92160/92160 hot blocks (180.00 GiB) from /tmp/kimi_carve_336_96g.hotpin in 26657.0 ms (6.75 GiB/s, zero-memcpy O_DIRECT!)"
+      },
+      "prompts": [
+        {
+          "id": "code_dijkstra",
+          "pp_n": 41,
+          "pp_ms": 3410.97,
+          "pp_tok_s": 12.02,
+          "pred_n": 48,
+          "pred_ms": 6421.24,
+          "decode_tok_s": 7.475,
+          "draft_n": 45,
+          "draft_acc": 30,
+          "wall_s": 9.84,
+          "text_sample": "    # Initialize distances and predecessors\n    distances = {node: float('inf') for node in graph}\n    distances[start] = 0\n    predecessors = {node: None for node in graph}\n    # Priority queue with ("
+        },
+        {
+          "id": "code_edit_short",
+          "pp_n": 126,
+          "pp_ms": 3901.49,
+          "pp_tok_s": 32.3,
+          "pred_n": 64,
+          "pred_ms": 2474.23,
+          "decode_tok_s": 25.867,
+          "draft_n": 61,
+          "draft_acc": 59,
+          "wall_s": 7.19,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n        t = self._b.get(key, self.cap)\n"
+        },
+        {
+          "id": "code_edit_ttl",
+          "pp_n": 122,
+          "pp_ms": 3504.1,
+          "pp_tok_s": 34.82,
+          "pred_n": 64,
+          "pred_ms": 2506.33,
+          "decode_tok_s": 25.535,
+          "draft_n": 66,
+          "draft_acc": 59,
+          "wall_s": 7.19,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n        t = self._b.get(key, self.cap)\n"
+        },
+        {
+          "id": "code_edit_lru",
+          "pp_n": 150,
+          "pp_ms": 2751.67,
+          "pp_tok_s": 54.51,
+          "pred_n": 64,
+          "pred_ms": 2315.26,
+          "decode_tok_s": 27.643,
+          "draft_n": 59,
+          "draft_acc": 59,
+          "wall_s": 5.66,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n            return None\n        self._d.move_to_end(key)\n        return self._d[key]\n"
+        },
+        {
+          "id": "warm_edit_ratelimit",
+          "pp_n": 122,
+          "pp_ms": 3524.62,
+          "pp_tok_s": 34.61,
+          "pred_n": 64,
+          "pred_ms": 2194.57,
+          "decode_tok_s": 29.163,
+          "draft_n": 60,
+          "draft_acc": 60,
+          "wall_s": 6.32,
+          "text_sample": "    def __init__(self, rate: float, cap: float):\n        self.rate, self.cap, self._b = rate, cap, {}\n    def allow(self, key: str, cost: float = 1.0) -> bool:\n        t = self._b.get(key, self.cap)\n"
+        },
+        {
+          "id": "warm_edit_lru",
+          "pp_n": 149,
+          "pp_ms": 2753.96,
+          "pp_tok_s": 54.1,
+          "pred_n": 64,
+          "pred_ms": 2299.53,
+          "decode_tok_s": 27.832,
+          "draft_n": 59,
+          "draft_acc": 59,
+          "wall_s": 5.66,
+          "text_sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in self._d:\n            return None\n        self._d.move_to_end(key)\n        return self._d[key]\n"
+        },
+        {
+          "id": "lumi_edit_events_128",
+          "pp_n": 224,
+          "pp_ms": 3757.05,
+          "pp_tok_s": 59.62,
+          "pred_n": 128,
+          "pred_ms": 5567.3,
+          "decode_tok_s": 22.991,
+          "draft_n": 128,
+          "draft_acc": 117,
+          "wall_s": 9.94,
+          "text_sample": "class EngineEvent(str, Enum):\n    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA = \"text.delta\"\n    TEXT_DONE = \"text.done\"\n    TOOL_CALL = \"tool.call\"\n"
+        },
+        {
+          "id": "math_quality_gate",
+          "pp_n": 39,
+          "pp_ms": 1794.25,
+          "pp_tok_s": 21.74,
+          "pred_n": 48,
+          "pred_ms": 2871.16,
+          "decode_tok_s": 16.718,
+          "draft_n": 35,
+          "draft_acc": 34,
+          "wall_s": 5.28,
+          "text_sample": " 3x + 7 = 28 \u2192 3x = 21 \u2192 x = 7. Then x^2 - 5x + 1 = 49 - 35 + 1 = 25. Final:"
+        },
+        {
+          "id": "lumi_edit_file_256",
+          "pp_n": 255,
+          "pp_ms": 3813.94,
+          "pp_tok_s": 66.86,
+          "pred_n": 192,
+          "pred_ms": 9437.93,
+          "decode_tok_s": 20.343,
+          "draft_n": 255,
+          "draft_acc": 179,
+          "wall_s": 13.88,
+          "text_sample": "class EngineEvent(str, Enum):\n    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA = \"text.delta\"\n    TEXT_DONE = \"text.done\"\n    TOOL_CALL = \"tool.call\"\n"
+        }
+      ]
+    }
+  ]
+}

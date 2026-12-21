@@ -520,7 +520,7 @@ bool ggml_cuda_should_fuse_mul_mat_vec_e8rm13(const ggml_tensor * up, const ggml
         return false;
     }
     if (up->op == GGML_OP_MUL_MAT_ID) {
-        return up->ne[2] <= 8;
+        return up->ne[2] <= 128;
     }
     return src1->ne[1] <= 8;
 }
@@ -967,20 +967,25 @@ def apply(repo: Path) -> None:
     )
     replace_once(
         cuda_mm,
+        "    if (dst->ne[2] <= MMVQ_MAX_BATCH_SIZE) {\n"
         "        if (src0->type == GGML_TYPE_E8G2) {\n"
         "            return false;\n"
         "        }",
-        "        if (src0->type == GGML_TYPE_E8G2 || src0->type == GGML_TYPE_E8RM13) {\n"
-        "            return false;\n"
-        "        }",
-        guard="src0->type == GGML_TYPE_E8RM13) {\n            return false;",
+        "    if (dst->ne[2] <= 128 && (src0->type == GGML_TYPE_E8G2 || src0->type == GGML_TYPE_E8RM13)) {\n"
+        "        return false;\n"
+        "    }\n"
+        "    if (dst->ne[2] <= MMVQ_MAX_BATCH_SIZE) {",
+        guard="dst->ne[2] <= 128 && (src0->type == GGML_TYPE_E8G2 || src0->type == GGML_TYPE_E8RM13)",
     )
     replace_once(
         cuda_mm,
+        "        static_assert(MMVQ_MAX_BATCH_SIZE == MMVF_MAX_BATCH_SIZE);\n"
+        "        if (!use_mmq_few && ne2 <= MMVQ_MAX_BATCH_SIZE) {\n"
         "            if (src0->type == GGML_TYPE_E8G2) {\n"
         "                ggml_cuda_mul_mat_vec_e8g2(ctx, src0, src1, ids, dst);\n"
         "                return false;\n"
         "            }",
+        "        if (ne2 <= 128) {\n"
         "            if (src0->type == GGML_TYPE_E8G2) {\n"
         "                ggml_cuda_mul_mat_vec_e8g2(ctx, src0, src1, ids, dst);\n"
         "                return false;\n"
@@ -988,7 +993,10 @@ def apply(repo: Path) -> None:
         "            if (src0->type == GGML_TYPE_E8RM13) {\n"
         "                ggml_cuda_mul_mat_vec_e8rm13(ctx, src0, src1, ids, dst);\n"
         "                return false;\n"
-        "            }",
+        "            }\n"
+        "        }\n"
+        "        static_assert(MMVQ_MAX_BATCH_SIZE == MMVF_MAX_BATCH_SIZE);\n"
+        "        if (!use_mmq_few && ne2 <= MMVQ_MAX_BATCH_SIZE) {",
         guard="ggml_cuda_mul_mat_vec_e8rm13(ctx, src0, src1, ids",
     )
 

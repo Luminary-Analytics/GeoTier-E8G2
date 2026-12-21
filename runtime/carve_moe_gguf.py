@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
 """
-GeoTier-DomainCarve: Zero-Requantization, Bit-Exact Static MoE Expert Carver for GGUF Models
-(supports GGML_TYPE_E8RM13, GGML_TYPE_E8G2, Q2_K, Q4_K_M, MXFP4, Qwen3-MoE, Kimi-K3.1-Pro, etc.).
+GeoTier-DomainCarve: Zero-Requantization, Bit-Exact Static MoE Expert Carver for Single-File
+AND Multi-Split GGUF Models (Qwen3-MoE, Kimi-K3.1-Pro 16-split 2.8T, DeepSeek, Mixtral, etc.).
 
-1. Parses a `LLAMA_MOE_CACHE_TRACE` binary ("MCT1") recorded on a held-out domain calibration corpus
-   (e.g. lumi coding + algorithms + math) to score every (layer, expert) by rank-weighted routing
-   activations (so rank-1 primary experts carry higher priority than rank-8 tail experts).
-2. Carves the MoE GGUF down to `E_keep` experts per layer by slicing ONLY the raw quantized bytes
-   of `blk.L.ffn_{gate,up,down}_exps.weight` (and `blk.L.ffn_gate_inp.weight`, plus any biases/scales)
-   along the expert axis and updating `<arch>.expert_count = E_keep`.
-   Surviving experts are 100.00% bit-exact — zero dequantization, zero weight averaging!
+Supports:
+  - Native GGML_TYPE_E8RM13, GGML_TYPE_E8G2, Q2_K, Q4_K_M, Q8_0, MXFP4, F16, F32 — ANY quant type!
+  - Single-file GGUFs AND multi-split GGUFs (auto-detects `*-00001-of-00016.gguf` and carves all
+    splits in parallel across `--workers` processes, preserving exact `split.*` metadata!).
+  - Slices ALL expert-axis tensors per MoE layer bit-exact:
+      * `blk.L.ffn_gate_exps.weight` / `ffn_up_exps.weight` / `ffn_down_exps.weight`
+      * `blk.L.ffn_gate_inp.weight` / `ffn_gate_inp.bias`
+      * `blk.L.exp_probs_b.bias` (Kimi-K3.1-Pro / DeepSeek auxiliary-loss-free router bias!)
+  - Updates `<arch>.expert_count = E_keep` in split 0 metadata.
+  - Zero dequantization, zero re-quantization, zero weight averaging!
 
-Usage:
+Usage (Single-file or Multi-split — pass split 00001 for multi-split!):
     python3 carve_moe_gguf.py \
-      --gguf-py ~/Repos/llama-cpp-e8g2/gguf-py \
-      --src-gguf Qwen3-30B-A3B-Smooth-PGD-E8RM13.gguf \
-      --trace /tmp/lumi_coding_trace.bin \
-      --keep-experts 96,80,64,48 \
-      --out-dir /tmp/carved_qwen3
+      --gguf-py /root/GeoTier-E8G2/llama-cpp-e8g2/gguf-py \
+      --src-gguf /root/kimi_e8rm13/Kimi-K3.1-Pro-E8RM13-00001-of-00016.gguf \
+      --trace /tmp/kimi_coding_trace.bin \
+      --keep-experts 384 \
+      --out-dir /root/kimi_e8rm13_coder \
+      --workers 8
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import json
+import re
 import struct
 import sys
 import time
@@ -86,7 +93,6 @@ def parse_mct1_trace(trace_path: Path) -> tuple[np.ndarray, np.ndarray, int]:
                 continue
             bc = np.bincount(valid, minlength=n_expert)
             counts[il] += bc
-            # Rank-1 expert contributes most routing mass; give decaying rank weight
             rank_scores[il] += bc * float(rec_n_used - r)
 
     return counts, rank_scores, total_events
@@ -127,54 +133,53 @@ def copy_field_to_writer(writer, key: str, field, gguf_mod, override_val=None) -
         raise ValueError(f"Unsupported GGUFValueType {vt} for {key}")
 
 
-def carve_gguf(
-    src_path: Path,
-    out_path: Path,
-    scores: np.ndarray,
+def _carve_one_split(
+    gguf_py: str,
+    src_file: str,
+    out_file: str,
+    arch: str,
+    n_expert: int,
     keep_k: int,
-    gguf_mod,
-) -> dict:
-    t0 = time.time()
-    reader = gguf_mod.GGUFReader(str(src_path), mode="r")
-    arch = str(reader.fields["general.architecture"].contents())
-    n_layer = int(reader.fields[f"{arch}.block_count"].contents())
-    n_expert = int(reader.fields[f"{arch}.expert_count"].contents())
-    assert 1 <= keep_k <= n_expert, f"Invalid keep_k={keep_k} vs n_expert={n_expert}"
+    keep_indices: dict[int, np.ndarray],
+    is_split_zero: bool,
+) -> tuple[str, int, int]:
+    """Carve a single GGUF file (either standalone or one shard of a multi-split GGUF)."""
+    if gguf_py not in sys.path:
+        sys.path.insert(0, gguf_py)
+    import gguf as gguf_mod
 
-    # Determine surviving expert indices per layer (sorted ascending to preserve memory locality)
-    keep_indices = {}
-    cov_list = []
-    for il in range(n_layer):
-        sc = scores[il]
-        top_idx = np.argsort(-sc, kind="stable")[:keep_k]
-        keep_indices[il] = np.sort(top_idx)
-        tot = float(sc.sum())
-        cov_list.append(float(sc[top_idx].sum()) / tot if tot > 0 else 1.0)
+    reader = gguf_mod.GGUFReader(src_file, mode="r")
+    # For splits 1..N-1 (no general.architecture in KV), pass arch="" so GGUFWriter doesn't inject extra arch KV
+    has_arch = "general.architecture" in reader.fields
+    writer = gguf_mod.GGUFWriter(out_file, arch=(arch if has_arch else ""), use_temp_file=False)
+    if not has_arch:
+        # Remove empty general.architecture if GGUFWriter added one
+        if isinstance(writer.kv_data, list):
+            for kv in writer.kv_data:
+                kv.pop("general.architecture", None)
+        else:
+            writer.kv_data.pop("general.architecture", None)
 
-    writer = gguf_mod.GGUFWriter(str(out_path), arch=arch, use_temp_file=False)
-
-    # Copy all metadata KV fields (skip GGUF internal header keys)
     skip_keys = {"GGUF.version", "GGUF.tensor_count", "GGUF.kv_count", "general.architecture"}
     exp_count_key = f"{arch}.expert_count"
     for k, field in reader.fields.items():
         if k in skip_keys:
             continue
-        if k == exp_count_key:
+        if is_split_zero and k == exp_count_key:
             copy_field_to_writer(writer, k, field, gguf_mod, override_val=keep_k)
-        elif k == "general.name":
+        elif is_split_zero and k == "general.name":
             copy_field_to_writer(writer, k, field, gguf_mod, override_val=f"{field.contents()} DomainCarve-{keep_k}E")
         else:
             copy_field_to_writer(writer, k, field, gguf_mod)
 
-    # Slice MoE expert tensors along their outer expert dimension (raw bytes preserved bit-exact!)
     n_sliced = 0
     for t in reader.tensors:
         name = t.name
-        raw = t.data  # numpy memmap / ndarray of raw bytes or typed elements
-        # GGUFReader pads t.shape to 4 dims with trailing 1s; strip trailing 1s to get logical rank
+        raw = t.data
         ggml_shape = [int(x) for x in t.shape]
         while len(ggml_shape) > 1 and ggml_shape[-1] == 1:
             ggml_shape.pop()
+
         is_exp_3d = (
             ".ffn_" in name
             and "_exps." in name
@@ -185,6 +190,8 @@ def carve_gguf(
             name.endswith(".ffn_gate_inp.weight")
             or name.endswith(".ffn_gate_inp.bias")
             or name.endswith(".ffn_gate_inp_shexp.weight")
+            or name.endswith(".exp_probs_b.bias")
+            or name.endswith(".ffn_exp_probs_b.bias")
         ) and (
             (len(ggml_shape) == 2 and ggml_shape[1] == n_expert)
             or (len(ggml_shape) == 1 and ggml_shape[0] == n_expert)
@@ -193,7 +200,6 @@ def carve_gguf(
         if is_exp_3d or is_router_2d:
             il = int(name.split(".")[1])
             idx = keep_indices[il]
-            # Find the expert axis in raw (leading 1s may be present for 4D-padded GGUF tensors)
             exp_axis = 0
             while exp_axis < raw.ndim and raw.shape[exp_axis] == 1:
                 exp_axis += 1
@@ -209,35 +215,122 @@ def carve_gguf(
     writer.write_tensors_to_file(progress=False)
     writer.close()
 
-    sz_gib = out_path.stat().st_size / (1024 ** 3)
+    sz_bytes = Path(out_file).stat().st_size
+    return out_file, sz_bytes, n_sliced
+
+
+def discover_splits(src_path: Path) -> list[Path]:
+    """If src_path matches *-00001-of-NNNNN.gguf, return all NNNNN splits in order; else [src_path]."""
+    m = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", src_path.name)
+    if not m:
+        return [src_path]
+    prefix, _idx, total_s = m.group(1), int(m.group(2)), int(m.group(3))
+    splits = [src_path.parent / f"{prefix}-{i:05d}-of-{total_s:05d}.gguf" for i in range(1, total_s + 1)]
+    for sp in splits:
+        if not sp.exists():
+            raise FileNotFoundError(f"Missing split shard: {sp}")
+    return splits
+
+
+def carve_model(
+    gguf_py: str,
+    src_path: Path,
+    out_dir: Path,
+    out_prefix: str | None,
+    scores: np.ndarray,
+    keep_k: int,
+    workers: int,
+    gguf_mod,
+) -> dict:
+    t0 = time.time()
+    splits = discover_splits(src_path)
+    reader0 = gguf_mod.GGUFReader(str(splits[0]), mode="r")
+    arch = str(reader0.fields["general.architecture"].contents())
+    n_layer = int(reader0.fields[f"{arch}.block_count"].contents())
+    n_expert = int(reader0.fields[f"{arch}.expert_count"].contents())
+    assert 1 <= keep_k <= n_expert, f"Invalid keep_k={keep_k} vs n_expert={n_expert}"
+
+    keep_indices: dict[int, np.ndarray] = {}
+    cov_list = []
+    for il in range(n_layer):
+        sc = scores[il]
+        tot = float(sc.sum())
+        if tot > 0:
+            top_idx = np.argsort(-sc, kind="stable")[:keep_k]
+            keep_indices[il] = np.sort(top_idx)
+            cov_list.append(float(sc[top_idx].sum()) / tot)
+        else:
+            # Dense layer (e.g. Kimi blk.0) or unvisited layer
+            keep_indices[il] = np.arange(keep_k, dtype=np.int64)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    n_splits = len(splits)
+    if n_splits == 1:
+        stem = out_prefix or f"{src_path.stem}-Carve{keep_k}E"
+        out_files = [out_dir / f"{stem}.gguf"]
+    else:
+        m = re.match(r"^(.*)-\d{5}-of-\d{5}\.gguf$", splits[0].name)
+        base_prefix = out_prefix or f"{m.group(1)}-Carve{keep_k}E"
+        out_files = [out_dir / f"{base_prefix}-{i:05d}-of-{n_splits:05d}.gguf" for i in range(1, n_splits + 1)]
+
+    total_bytes = 0
+    total_sliced = 0
+    if n_splits == 1 or workers <= 1:
+        for i, (sf, of) in enumerate(zip(splits, out_files)):
+            _, sz, ns = _carve_one_split(gguf_py, str(sf), str(of), arch, n_expert, keep_k, keep_indices, i == 0)
+            total_bytes += sz
+            total_sliced += ns
+            if n_splits > 1:
+                print(f"    split {i+1:02d}/{n_splits:02d}: {sz/1e9:.2f} GB (sliced={ns})", flush=True)
+    else:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(workers, n_splits)) as ex:
+            futs = [
+                ex.submit(_carve_one_split, gguf_py, str(sf), str(of), arch, n_expert, keep_k, keep_indices, i == 0)
+                for i, (sf, of) in enumerate(zip(splits, out_files))
+            ]
+            for i, fut in enumerate(futs):
+                of_s, sz, ns = fut.result()
+                total_bytes += sz
+                total_sliced += ns
+                print(f"    split {i+1:02d}/{n_splits:02d}: {Path(of_s).name} -> {sz/1e9:.2f} GB (sliced={ns})", flush=True)
+
+    sz_gb = total_bytes / 1e9
+    sz_gib = total_bytes / (1024 ** 3)
     dt = time.time() - t0
-    mean_cov = float(np.mean(cov_list)) * 100.0
-    min_cov = float(np.min(cov_list)) * 100.0
+    mean_cov = float(np.mean(cov_list)) * 100.0 if cov_list else 100.0
+    min_cov = float(np.min(cov_list)) * 100.0 if cov_list else 100.0
     print(
-        f"  [Carve {keep_k:3d}/{n_expert}] {out_path.name}: {sz_gib:.2f} GiB | "
-        f"sliced={n_sliced} tensors | calib_mass_cov={mean_cov:.2f}% (min_layer={min_cov:.2f}%) | {dt:.1f}s",
+        f"  [Carve {keep_k:3d}/{n_expert}] {out_files[0].name} ({n_splits} split(s)): "
+        f"{sz_gb:.2f} GB ({sz_gib:.2f} GiB) | sliced={total_sliced} tensors | "
+        f"calib_mass_cov={mean_cov:.2f}% (min_layer={min_cov:.2f}%) | {dt:.1f}s",
         flush=True,
     )
     return {
         "keep_experts": keep_k,
         "orig_experts": n_expert,
+        "n_splits": n_splits,
+        "size_gb": round(sz_gb, 3),
         "size_gib": round(sz_gib, 3),
+        "sliced_tensors": total_sliced,
         "mean_calib_cov_pct": round(mean_cov, 2),
         "min_layer_cov_pct": round(min_cov, 2),
-        "path": str(out_path),
+        "first_split": str(out_files[0]),
     }
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gguf-py", required=True)
-    ap.add_argument("--src-gguf", required=True)
-    ap.add_argument("--trace", required=True)
+    ap.add_argument("--src-gguf", required=True, help="Path to GGUF (or split 00001-of-NNNNN for multi-split)")
+    ap.add_argument("--trace", required=True, help="Path to LLAMA_MOE_CACHE_TRACE MCT1 binary")
     ap.add_argument("--imatrix", default="")
-    ap.add_argument("--imatrix-alpha", type=float, default=0.05, help="Small tie-breaker blend with imatrix energy")
-    ap.add_argument("--keep-experts", default="96,80,64,48")
+    ap.add_argument("--imatrix-alpha", type=float, default=0.05)
+    ap.add_argument("--keep-experts", default="96,80,64,48", help="Comma-separated keep counts (or 'auto:0.96' to pick target coverage)")
     ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--out-prefix", default=None)
+    ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--score-mode", choices=["rank", "count"], default="rank")
+    ap.add_argument("--analyze-only", action="store_true", help="Only print Zipf coverage table without writing GGUFs")
     args = ap.parse_args()
 
     sys.path.insert(0, args.gguf_py)
@@ -245,18 +338,18 @@ def main() -> None:
 
     counts, rank_scores, total_events = parse_mct1_trace(Path(args.trace))
     n_layer, n_expert = counts.shape
+    active_layers = [il for il in range(n_layer) if counts[il].sum() > 0]
     print(
-        f"Parsed trace {args.trace}: {n_layer} layers x {n_expert} experts, "
-        f"{total_events:,} token-layer routing events ({total_events // max(1, n_layer):,} tokens)",
+        f"Parsed trace {args.trace}: {n_layer} layers ({len(active_layers)} MoE active) x {n_expert} experts, "
+        f"{total_events:,} token-layer events ({total_events // max(1, len(active_layers)):,} tokens)",
         flush=True,
     )
     scores = rank_scores.copy() if args.score_mode == "rank" else counts.astype(np.float64)
 
-    # Optional tiny imatrix tie-breaker for never-seen experts
     if args.imatrix and Path(args.imatrix).exists() and args.imatrix_alpha > 0:
         im_r = gguf.GGUFReader(args.imatrix, mode="r")
         im_map = {t.name: np.array(t.data, dtype=np.float64) for t in im_r.tensors}
-        for il in range(n_layer):
+        for il in active_layers:
             hd = im_map.get(f"blk.{il}.ffn_down_exps.weight.in_sum2")
             if hd is not None and hd.size % n_expert == 0:
                 en = hd.reshape(n_expert, -1).sum(axis=1)
@@ -264,31 +357,49 @@ def main() -> None:
                 sc_norm = scores[il] / (scores[il].sum() + 1e-12)
                 scores[il] = (1.0 - args.imatrix_alpha) * sc_norm + args.imatrix_alpha * en_norm
 
-    # Print Zipf concentration diagnostic across all layers!
     print("\n=== Held-Out Coding+Math Zipf Expert Coverage ===", flush=True)
-    for k in [112, 96, 80, 64, 48, 32]:
-        if k <= n_expert:
-            covs = [np.sort(counts[il])[::-1][:k].sum() / max(1, counts[il].sum()) for il in range(n_layer)]
-            rcovs = [np.sort(rank_scores[il])[::-1][:k].sum() / max(1e-12, rank_scores[il].sum()) for il in range(n_layer)]
-            print(
-                f"  Top-{k:3d}/{n_expert} ({100*k/n_expert:5.1f}%): "
-                f"raw_hit_cov={100*np.mean(covs):5.2f}% (min={100*np.min(covs):5.2f}%) | "
-                f"rank_weighted_cov={100*np.mean(rcovs):5.2f}%",
-                flush=True,
-            )
+    probe_ks = sorted(set([
+        int(round(n_expert * f)) for f in (0.875, 0.75, 0.625, 0.50, 0.4375, 0.375, 0.3125, 0.25, 0.1875)
+        if int(round(n_expert * f)) >= 16
+    ]), reverse=True)
+    cov_by_k = {}
+    for k in probe_ks:
+        covs = [np.sort(counts[il])[::-1][:k].sum() / max(1, counts[il].sum()) for il in active_layers]
+        rcovs = [np.sort(rank_scores[il])[::-1][:k].sum() / max(1e-12, rank_scores[il].sum()) for il in active_layers]
+        cov_by_k[k] = float(np.mean(rcovs))
+        print(
+            f"  Top-{k:3d}/{n_expert} ({100*k/n_expert:5.1f}%): "
+            f"raw_hit_cov={100*np.mean(covs):5.2f}% (min={100*np.min(covs):5.2f}%) | "
+            f"rank_weighted_cov={100*np.mean(rcovs):5.2f}% (min={100*np.min(rcovs):5.2f}%)",
+            flush=True,
+        )
+
+    if args.analyze_only:
+        return
+
+    keep_list: list[int] = []
+    for tok in args.keep_experts.split(","):
+        tok = tok.strip()
+        if tok.startswith("auto:"):
+            target = float(tok.split(":", 1)[1])
+            # Pick smallest multiple of 16 achieving >= target mean rank-weighted coverage
+            chosen = n_expert
+            for k in range(32, n_expert + 1, 16):
+                rcovs = [np.sort(rank_scores[il])[::-1][:k].sum() / max(1e-12, rank_scores[il].sum()) for il in active_layers]
+                if float(np.mean(rcovs)) >= target:
+                    chosen = k
+                    break
+            print(f"\n[auto:{target:.2f}] Selected keep_experts = {chosen}/{n_expert} ({100*chosen/n_expert:.1f}%)", flush=True)
+            keep_list.append(chosen)
+        else:
+            keep_list.append(int(tok))
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    src_path = Path(args.src_gguf)
-    stem = src_path.stem
-
     summary = []
-    for k_str in args.keep_experts.split(","):
-        k = int(k_str.strip())
-        out_path = out_dir / f"{stem}-Carve{k}E.gguf"
-        summary.append(carve_gguf(src_path, out_path, scores, k, gguf))
+    for k in keep_list:
+        summary.append(carve_model(args.gguf_py, Path(args.src_gguf), out_dir, args.out_prefix, scores, k, args.workers, gguf))
 
-    import json
     (out_dir / "carve_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
