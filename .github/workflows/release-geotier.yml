@@ -321,10 +321,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "GeoTier ${TAG}" --generate-notes
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "GeoTier ${TAG}" --generate-notes
           fi
-          gh release download "$TAG" -p geotier-manifest.json -D dist_existing 2>/dev/null || true
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p geotier-manifest.json -D dist_existing 2>/dev/null || true
           python3 - <<'PY'
           import json, os, pathlib
           tag = os.environ["TAG"]
@@ -347,4 +347,4 @@ jobs:
           PY
 
           mapfile -t FILES < <(find dist -type f \( -name 'geotier-*.tar.gz' -o -name 'geotier-*.zip' -o -name 'geotier-manifest.json' \))
-          gh release upload "$TAG" "${FILES[@]}" --clobber
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${FILES[@]}" --clobber
