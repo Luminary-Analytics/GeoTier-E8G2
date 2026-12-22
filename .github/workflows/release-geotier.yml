@@ -11,6 +11,10 @@ on:
         description: "CUDA architectures to compile (e.g. 86;89;90;120)"
         required: false
         default: "86;89;90;120"
+      platforms:
+        description: "Platforms to build: all, win32, linux, or darwin"
+        required: false
+        default: "all"
   push:
     tags:
       - "v*"
@@ -27,6 +31,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       cuda_archs: ${{ steps.tag.outputs.cuda_archs }}
+      platforms: ${{ steps.tag.outputs.platforms }}
     steps:
       - id: tag
         shell: bash
@@ -34,13 +39,16 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             echo "tag=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
             echo "cuda_archs=${{ github.event.inputs.cuda_archs }}" >> "$GITHUB_OUTPUT"
+            echo "platforms=${{ github.event.inputs.platforms || 'all' }}" >> "$GITHUB_OUTPUT"
           else
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
             echo "cuda_archs=86;89;90;120" >> "$GITHUB_OUTPUT"
+            echo "platforms=all" >> "$GITHUB_OUTPUT"
           fi
 
   build-darwin-arm64-metal:
     needs: resolve-tag
+    if: needs.resolve-tag.outputs.platforms == 'all' || needs.resolve-tag.outputs.platforms == 'darwin'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -117,6 +125,7 @@ jobs:
 
   build-linux-x86_64-cuda:
     needs: resolve-tag
+    if: needs.resolve-tag.outputs.platforms == 'all' || needs.resolve-tag.outputs.platforms == 'linux'
     runs-on: ubuntu-24.04
     container:
       image: nvidia/cuda:12.8.1-devel-ubuntu24.04
@@ -202,6 +211,7 @@ jobs:
 
   build-win32-x86_64-cuda:
     needs: resolve-tag
+    if: needs.resolve-tag.outputs.platforms == 'all' || needs.resolve-tag.outputs.platforms == 'win32'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -211,7 +221,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $Installer = Join-Path $env:RUNNER_TEMP "cuda_12.8.1_windows_network.exe"
           curl.exe -fSL --retry 5 -o $Installer "https://developer.download.nvidia.com/compute/cuda/12.8.1/network_installers/cuda_12.8.1_windows_network.exe"
-          $p = Start-Process -FilePath $Installer -ArgumentList @("-s", "nvcc_12.8", "cublas_dev_12.8", "cudart_12.8", "curand_dev_12.8", "visual_studio_integration_12.8") -Wait -PassThru
+          $p = Start-Process -FilePath $Installer -ArgumentList @("-s", "nvcc_12.8", "cublas_dev_12.8", "cudart_12.8", "curand_dev_12.8", "nvml_dev_12.8", "visual_studio_integration_12.8") -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "CUDA installer exited with code $($p.ExitCode)" }
           $CudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
           if (-not (Test-Path "$CudaPath\bin\nvcc.exe")) { throw "nvcc.exe not found under $CudaPath" }
@@ -264,7 +274,9 @@ jobs:
             -DCMAKE_CUDA_ARCHITECTURES="${{ needs.resolve-tag.outputs.cuda_archs }}" `
             -DLLAMA_BUILD_TESTS=ON
           cmake --build "$OutDir/build" --config Release --target llama-server test-quantize-fns -j $env:NUMBER_OF_PROCESSORS
+          if ($LASTEXITCODE -ne 0) { throw "cmake --build failed with exit code $LASTEXITCODE" }
           & "$OutDir/build/bin/Release/test-quantize-fns.exe"
+          if ($LASTEXITCODE -ne 0) { throw "test-quantize-fns.exe failed with exit code $LASTEXITCODE" }
 
           $Tag = "${{ needs.resolve-tag.outputs.tag }}"
           $Asset = "geotier-$Tag-win32-x86_64-cuda.zip"
@@ -295,6 +307,7 @@ jobs:
 
   publish-release:
     needs: [resolve-tag, build-darwin-arm64-metal, build-linux-x86_64-cuda, build-win32-x86_64-cuda]
+    if: always() && (needs.build-darwin-arm64-metal.result == 'success' || needs.build-linux-x86_64-cuda.result == 'success' || needs.build-win32-x86_64-cuda.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -308,13 +321,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "GeoTier ${TAG}" --generate-notes
+          fi
+          gh release download "$TAG" -p geotier-manifest.json -D dist_existing 2>/dev/null || true
           python3 - <<'PY'
-          import glob, json, os
+          import json, os, pathlib
           tag = os.environ["TAG"]
           repo = os.environ["GITHUB_REPOSITORY"]
           assets = {}
-          for p in sorted(glob.glob("dist/meta-*.json")):
-              meta = json.loads(open(p, encoding="utf-8-sig").read())
+          existing = pathlib.Path("dist_existing/geotier-manifest.json")
+          if existing.is_file():
+              old = json.loads(existing.read_text(encoding="utf-8-sig"))
+              if isinstance(old.get("assets"), dict):
+                  assets.update(old["assets"])
+          for p in sorted(pathlib.Path("dist").rglob("meta-*.json")):
+              meta = json.loads(p.read_text(encoding="utf-8-sig"))
               key = meta.pop("platform_key")
               assets[key] = meta
           manifest = {"version": tag, "repo": repo, "assets": assets}
@@ -324,11 +346,5 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "GeoTier ${TAG}" --generate-notes
-          fi
-          gh release upload "$TAG" \
-            dist/geotier-*.tar.gz \
-            dist/geotier-*.zip \
-            dist/geotier-manifest.json \
-            --clobber
+          mapfile -t FILES < <(find dist -type f \( -name 'geotier-*.tar.gz' -o -name 'geotier-*.zip' -o -name 'geotier-manifest.json' \))
+          gh release upload "$TAG" "${FILES[@]}" --clobber

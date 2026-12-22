@@ -25,31 +25,42 @@ NEW_HEADER = r"""#include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
-static _Atomic int64_t g_geotier_mmid_calls       = 0;
-static _Atomic int64_t g_geotier_mmid_tokens      = 0;
-static _Atomic int64_t g_geotier_mmid_total_slots = 0;
-static _Atomic int64_t g_geotier_mmid_kept_slots  = 0;
-static _Atomic int64_t g_geotier_mmid_unique_exps = 0;
-static _Atomic int64_t g_geotier_mmid_unique_bytes = 0;
+#ifdef _MSC_VER
+#include <intrin.h>
+typedef volatile long long geotier_atomic_i64;
+#define GEOTIER_ATOMIC_LOAD(p)     ((int64_t) _InterlockedCompareExchange64((volatile long long *) (p), 0, 0))
+#define GEOTIER_ATOMIC_ADD(p, val) ((void) _InterlockedExchangeAdd64((volatile long long *) (p), (long long) (val)))
+#else
+#include <stdatomic.h>
+typedef _Atomic int64_t geotier_atomic_i64;
+#define GEOTIER_ATOMIC_LOAD(p)     atomic_load(p)
+#define GEOTIER_ATOMIC_ADD(p, val) atomic_fetch_add((p), (val))
+#endif
+static geotier_atomic_i64 g_geotier_mmid_calls        = 0;
+static geotier_atomic_i64 g_geotier_mmid_tokens       = 0;
+static geotier_atomic_i64 g_geotier_mmid_total_slots  = 0;
+static geotier_atomic_i64 g_geotier_mmid_kept_slots   = 0;
+static geotier_atomic_i64 g_geotier_mmid_unique_exps  = 0;
+static geotier_atomic_i64 g_geotier_mmid_unique_bytes = 0;
 
-static _Atomic int64_t g_geotier_dec_calls        = 0;
-static _Atomic int64_t g_geotier_dec_tokens       = 0;
-static _Atomic int64_t g_geotier_dec_total_slots  = 0;
-static _Atomic int64_t g_geotier_dec_kept_slots   = 0;
-static _Atomic int64_t g_geotier_dec_unique_exps  = 0;
-static _Atomic int64_t g_geotier_dec_unique_bytes = 0;
+static geotier_atomic_i64 g_geotier_dec_calls         = 0;
+static geotier_atomic_i64 g_geotier_dec_tokens        = 0;
+static geotier_atomic_i64 g_geotier_dec_total_slots   = 0;
+static geotier_atomic_i64 g_geotier_dec_kept_slots    = 0;
+static geotier_atomic_i64 g_geotier_dec_unique_exps   = 0;
+static geotier_atomic_i64 g_geotier_dec_unique_bytes  = 0;
 
 static int g_geotier_mmid_stats_init = 0;
 static int g_geotier_mmid_prefetch_mode = -1;
 static size_t g_geotier_page_size = 4096;
 
 static void geotier_mmid_print_stats(void) {
-    int64_t calls = atomic_load(&g_geotier_mmid_calls);
-    int64_t toks  = atomic_load(&g_geotier_mmid_tokens);
-    int64_t tot   = atomic_load(&g_geotier_mmid_total_slots);
-    int64_t kept  = atomic_load(&g_geotier_mmid_kept_slots);
-    int64_t uniq  = atomic_load(&g_geotier_mmid_unique_exps);
-    int64_t bytes = atomic_load(&g_geotier_mmid_unique_bytes);
+    int64_t calls = GEOTIER_ATOMIC_LOAD(&g_geotier_mmid_calls);
+    int64_t toks  = GEOTIER_ATOMIC_LOAD(&g_geotier_mmid_tokens);
+    int64_t tot   = GEOTIER_ATOMIC_LOAD(&g_geotier_mmid_total_slots);
+    int64_t kept  = GEOTIER_ATOMIC_LOAD(&g_geotier_mmid_kept_slots);
+    int64_t uniq  = GEOTIER_ATOMIC_LOAD(&g_geotier_mmid_unique_exps);
+    int64_t bytes = GEOTIER_ATOMIC_LOAD(&g_geotier_mmid_unique_bytes);
     if (tot > 0) {
         double pct_kept   = 100.0 * (double) kept / (double) tot;
         double pct_pruned = 100.0 - pct_kept;
@@ -63,12 +74,12 @@ static void geotier_mmid_print_stats(void) {
             (long long) calls, (long long) toks, (long long) kept, (long long) tot,
             pct_kept, pct_pruned, (long long) uniq, uniq_per_t, dedup, mb_total, mb_per_tok);
     }
-    int64_t d_calls = atomic_load(&g_geotier_dec_calls);
-    int64_t d_toks  = atomic_load(&g_geotier_dec_tokens);
-    int64_t d_tot   = atomic_load(&g_geotier_dec_total_slots);
-    int64_t d_kept  = atomic_load(&g_geotier_dec_kept_slots);
-    int64_t d_uniq  = atomic_load(&g_geotier_dec_unique_exps);
-    int64_t d_bytes = atomic_load(&g_geotier_dec_unique_bytes);
+    int64_t d_calls = GEOTIER_ATOMIC_LOAD(&g_geotier_dec_calls);
+    int64_t d_toks  = GEOTIER_ATOMIC_LOAD(&g_geotier_dec_tokens);
+    int64_t d_tot   = GEOTIER_ATOMIC_LOAD(&g_geotier_dec_total_slots);
+    int64_t d_kept  = GEOTIER_ATOMIC_LOAD(&g_geotier_dec_kept_slots);
+    int64_t d_uniq  = GEOTIER_ATOMIC_LOAD(&g_geotier_dec_unique_exps);
+    int64_t d_bytes = GEOTIER_ATOMIC_LOAD(&g_geotier_dec_unique_bytes);
     if (d_tot > 0) {
         double pct_kept   = 100.0 * (double) d_kept / (double) d_tot;
         double pct_pruned = 100.0 - pct_kept;
@@ -135,19 +146,19 @@ NEW_STATS_AND_PREFETCH_BLOCK = r"""        if (!g_geotier_mmid_stats_init) {
             }
             const int64_t n_toks = ids->ne[1];
             const int64_t bytes_here = uniq_here * (int64_t) nb02;
-            atomic_fetch_add(&g_geotier_mmid_calls,        1);
-            atomic_fetch_add(&g_geotier_mmid_tokens,       n_toks);
-            atomic_fetch_add(&g_geotier_mmid_total_slots,  n_toks * n_ids);
-            atomic_fetch_add(&g_geotier_mmid_kept_slots,   kept_here);
-            atomic_fetch_add(&g_geotier_mmid_unique_exps,  uniq_here);
-            atomic_fetch_add(&g_geotier_mmid_unique_bytes, bytes_here);
+            GEOTIER_ATOMIC_ADD(&g_geotier_mmid_calls,        1);
+            GEOTIER_ATOMIC_ADD(&g_geotier_mmid_tokens,       n_toks);
+            GEOTIER_ATOMIC_ADD(&g_geotier_mmid_total_slots,  n_toks * n_ids);
+            GEOTIER_ATOMIC_ADD(&g_geotier_mmid_kept_slots,   kept_here);
+            GEOTIER_ATOMIC_ADD(&g_geotier_mmid_unique_exps,  uniq_here);
+            GEOTIER_ATOMIC_ADD(&g_geotier_mmid_unique_bytes, bytes_here);
             if (n_toks <= 16) {
-                atomic_fetch_add(&g_geotier_dec_calls,        1);
-                atomic_fetch_add(&g_geotier_dec_tokens,       n_toks);
-                atomic_fetch_add(&g_geotier_dec_total_slots,  n_toks * n_ids);
-                atomic_fetch_add(&g_geotier_dec_kept_slots,   kept_here);
-                atomic_fetch_add(&g_geotier_dec_unique_exps,  uniq_here);
-                atomic_fetch_add(&g_geotier_dec_unique_bytes, bytes_here);
+                GEOTIER_ATOMIC_ADD(&g_geotier_dec_calls,        1);
+                GEOTIER_ATOMIC_ADD(&g_geotier_dec_tokens,       n_toks);
+                GEOTIER_ATOMIC_ADD(&g_geotier_dec_total_slots,  n_toks * n_ids);
+                GEOTIER_ATOMIC_ADD(&g_geotier_dec_kept_slots,   kept_here);
+                GEOTIER_ATOMIC_ADD(&g_geotier_dec_unique_exps,  uniq_here);
+                GEOTIER_ATOMIC_ADD(&g_geotier_dec_unique_bytes, bytes_here);
             }
         }
 #ifndef _WIN32
