@@ -1,6 +1,6 @@
 {
   "label": "Qwen3-30B-Smooth-PGD-e8rm13_all",
-  "model": "/Users/richbellantoni/models/qwen3_30b_bench/_tmp_e8rm_eval.gguf",
+  "model": "models/qwen3_30b_bench/_tmp_e8rm_eval.gguf",
   "size_gb": 32.484,
   "nucleus_p": 0.85,
   "nucleus_min_k": 1,

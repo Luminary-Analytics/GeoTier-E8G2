@@ -1,6 +1,6 @@
 {
   "label": "Qwen3-30B-TargetMass-060-v98-r75",
-  "model": "/Users/richbellantoni/models/qwen3_30b_bench/Qwen3-30B-A3B-PGD-E8G2-AttnQ4K.gguf",
+  "model": "models/qwen3_30b_bench/Qwen3-30B-A3B-PGD-E8G2-AttnQ4K.gguf",
   "size_gb": 8.515,
   "nucleus_p": 1.0,
   "nucleus_min_k": 1,

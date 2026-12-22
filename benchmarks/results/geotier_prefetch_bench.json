@@ -1,5 +1,5 @@
 {
-  "model": "/Users/richbellantoni/models/qwen3_30b_bench/sub2_exp/Qwen3-30B-A3B-GeoTier-Sub2-Hybrid.gguf",
+  "model": "models/qwen3_30b_bench/sub2_exp/Qwen3-30B-A3B-GeoTier-Sub2-Hybrid.gguf",
   "results": [
     {
       "label": "ram0_pf0_k0",

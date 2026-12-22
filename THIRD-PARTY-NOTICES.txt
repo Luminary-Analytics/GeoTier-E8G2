@@ -1,0 +1,10 @@
+GeoTier-E8G2 includes modified llama.cpp and ggml code.
+See LICENSE for GeoTier and LICENSE-llama.cpp for the upstream MIT notice.
+The corresponding upstream revision is in geotier-manifest.json.
+
+CUDA builds use NVIDIA CUDA Toolkit 12.8.1 runtime components, including
+CUDA Runtime and cuBLAS. On Windows these include cudart64, cublas64
+and cublasLt64. NVIDIA Corporation retains rights in those components.
+The project MIT license does not cover them. The CUDA Toolkit license,
+redistribution terms and third-party notices are available at
+https://docs.nvidia.com/cuda/archive/12.8.1/eula/index.html

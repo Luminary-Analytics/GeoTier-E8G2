@@ -4,14 +4,27 @@
 [![Hugging Face 2.8T Coder v2 (239 GB / 383 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Coder%20v2%20(239GB%20%7C%20383GB)-brightgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF)
 [![Hugging Face 30B Qwen3 (7.2 GB)](https://img.shields.io/badge/HuggingFace-Qwen3--30B--A3B%20E8RM13%20(7.2GB)-teal)](https://huggingface.co/LuminaryAnalytics/Qwen3-30B-A3B-E8RM13-GGUF)
 [![Hugging Face 2.8T Full E8RM-13 (599.7 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Full%20E8RM13%20(599.7GB)-yellowgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF)
-[![Prebuilt Release v12.2](https://img.shields.io/badge/Release-v12.2%20Prebuilt%20Binaries-orange)](https://github.com/Luminary-Analytics/GeoTier-E8G2/releases/tag/v12.2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), `GeoTier-DomainCarve` (`v2` XTML-protected), and the GeoTier `v12.3` runtime stack** by [Luminary Analytics](https://thedataforge.ai).  
+> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), `GeoTier-DomainCarve` (`v2` XTML-protected), and the GeoTier runtime through `v12.13`** by [Luminary Analytics](https://thedataforge.ai).
 > Compress **2.8T `moonshotai/Kimi-K3.1-Pro`** **23.4× smaller than BF16** down to **239.23 GB (`336E-v2`)** and **383.40 GB (`560E-v2`)** — running at **`33.02 tok/s` peak on 1× 96 GB Blackwell**, **`19.04 tok/s` peak under a strict 32 GB RTX 5090 cap** (`0.007 GiB/t` NVMe), and **`15.34–16.98 tok/s` (`0.000 GiB/t` SSD) on a 256 GB Mac Studio M3 Ultra** (verified live in **Lumi** with 3 parallel native OpenAI tool calls, multi-bug `file_edit`, `3/3 pytest`, and `LEAKED_XTML_DELTAS=0`), plus **7.21 GB `Qwen3-30B-A3B-E8RM13`** at **`1,514 tok/s` prefill & `97–102 tok/s` live chat decode**!
 
+### Runtime builds
+
+The [v12.13 tag](https://github.com/Luminary-Analytics/GeoTier-E8G2/tree/v12.13)
+identifies the source snapshot. Its published binaries came from different
+revisions. For reproducible evaluation, build from a recorded source commit
+and record the upstream llama.cpp revision and patch list. The paper describes
+v12.3. The release workflow applies additional patches through v12.13.
+
+Manual workflow runs build and verify all three platforms without publishing.
+For the next release, push a fresh version tag pointing to a reviewed commit on
+main. The workflow requires three matching platform archives, checks their
+notices and digests, and compares the draft downloads before publication.
+Never reuse a failed tag or merge assets from other runs.
+
 ### Repository Layout
-- `build_llama_cpp_e8g2.sh` & `Dockerfile` — 1-command build of upstream `llama.cpp` with all `E8G2` / `E8RM-13` + GeoTier `v12.3` patchers (`--cuda`, `--metal`, `--cpu`), plus prebuilt binaries on [GitHub Releases](https://github.com/Luminary-Analytics/GeoTier-E8G2/releases/tag/v12.2) and automated multi-platform CI in `.github/workflows/release-geotier.yml`.
+- `build_llama_cpp_e8g2.sh` & `Dockerfile` — 1-command build of upstream `llama.cpp` with the base `E8G2` / `E8RM-13` and GeoTier patchers (`--cuda`, `--metal`, `--cpu`), plus prebuilt binaries on [GitHub Releases](https://github.com/Luminary-Analytics/GeoTier-E8G2/releases/tag/v12.2) and automated multi-platform CI in `.github/workflows/release-geotier.yml`.
 - `runtime/` — Native `GGML_TYPE_E8G2` (`2.0625 bpw`) and **`GGML_TYPE_E8RM13` (`1.6875 bpw`)** (ARM NEON SDOT, AVX2, `v12.2` tiled Metal `simdgroup_matrix` [`3.01×` prefill], zero-sync `ne2<=128` + `TILE_N=8` fused CUDA `sm_120`), `e8g2_pack_cuda.cu` & `e8rm13_pack_cuda.cu`, multi-split bit-exact **`carve_moe_gguf.py`**, XTML agentic trace collector **`collect_kimi_xtml_agentic_trace.py`**, `GeoTier-VRAMCache`, `GeoTier-2TierCache` (`crf_admit` + Zero-Copy `CUDA_Host` + `2 MiB` blocks), `GeoTier-LookaheadPrefetch`, `GeoTier-CacheConsensus`, `GeoTier-TargetMass`, `GeoTier-HotPin v2`, and `GeoTier-IoUring`.
 - `upstream_pr/` — Standalone single-file `ggml-org/llama.cpp` PR #1 patch (`geotier_2tier_cache_upstream.patch`) and benchmarks.
 - `benchmarks/` — Reproducible benchmark scripts and verified JSON logs (164 HumanEval, 100 GSM8K, bare-metal NVMe sweeps, live 2.8T Kimi Blackwell / 5090 / Mac Studio runs).

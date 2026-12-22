@@ -17,6 +17,7 @@ Both share an identical 4 KB shared-memory FP16 table and zero-branch 32-lane GP
 """
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 import numpy as np
@@ -167,7 +168,10 @@ def write_pair(out_dir: Path, tag: str, cb_f16: np.ndarray, masks: np.ndarray, b
 
 
 def main() -> None:
-    out_dir = Path("/Users/richbellantoni/Repos/GeometricReasoning/torus_compress/ggml_e8g2")
+    parser = argparse.ArgumentParser(description="Export trained codebooks and metrics.")
+    parser.add_argument("--out-dir", type=Path, default=Path(__file__).resolve().parent)
+    out_dir = parser.parse_args().out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
     summary = {}
     for tag, G, bpw, nb, seed in [
         ("e8rm13", G5, 1.6875, 54, 202613),

@@ -1,57 +1,46 @@
-name: Release GeoTier Prebuilt Binaries
-
+name: GeoTier packages
 on:
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "GitHub Release tag to attach binaries & manifest to (e.g. v12.13)"
-        required: true
-        default: "v12.13"
-      cuda_archs:
-        description: "CUDA architectures to compile (e.g. 86;89;90;120)"
-        required: false
-        default: "86;89;90;120"
-      platforms:
-        description: "Platforms to build: all, win32, linux, or darwin"
-        required: false
-        default: "all"
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
+    branches: [main]
+  pull_request:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   LLAMA_CPP_REF: "98c03e148c97f481373e906b16e7d29e02933613"
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'preview' }}
 
 jobs:
-  resolve-tag:
+  preflight:
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-      cuda_archs: ${{ steps.tag.outputs.cuda_archs }}
-      platforms: ${{ steps.tag.outputs.platforms }}
     steps:
-      - id: tag
-        shell: bash
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 .github/scripts/test_assets.py
+      - name: Confirm release tag points into main
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "tag=${{ github.event.inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-            echo "cuda_archs=${{ github.event.inputs.cuda_archs }}" >> "$GITHUB_OUTPUT"
-            echo "platforms=${{ github.event.inputs.platforms || 'all' }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "cuda_archs=86;89;90;120" >> "$GITHUB_OUTPUT"
-            echo "platforms=all" >> "$GITHUB_OUTPUT"
-          fi
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
 
   build-darwin-arm64-metal:
-    needs: resolve-tag
-    if: needs.resolve-tag.outputs.platforms == 'all' || needs.resolve-tag.outputs.platforms == 'darwin'
+    needs: preflight
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: macos-15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
       - name: Patch & build static macOS arm64 Metal llama-server
         shell: bash
         run: |
@@ -82,7 +71,7 @@ jobs:
             apply_e8_metal_hybrid_id_v12_10.py apply_e8_metal_sram_cb_v12_11.py \
             apply_fused_situ_and_zeroshift_v12_12.py apply_fused_res_mix_v12_13.py \
             apply_cuda_situ_resmix_v12_13.py; do
-            [[ -f "runtime/$s" ]] && python3 "runtime/$s" "$OUT_DIR"
+            python3 "runtime/$s" "$OUT_DIR"
           done
 
           cmake -S "$OUT_DIR" -B "$OUT_DIR/build" \
@@ -97,40 +86,28 @@ jobs:
           "$OUT_DIR/build/bin/test-quantize-fns"
           otool -L "$OUT_DIR/build/bin/llama-server"
 
-          TAG="${{ needs.resolve-tag.outputs.tag }}"
-          ASSET="geotier-${TAG}-darwin-arm64-metal.tar.gz"
           STAGE="$RUNNER_TEMP/stage-darwin-arm64-metal"
           mkdir -p "$STAGE"
           cp "$OUT_DIR/build/bin/llama-server" "$STAGE/llama-server"
           chmod +x "$STAGE/llama-server"
-          tar -czf "$RUNNER_TEMP/$ASSET" -C "$STAGE" llama-server
-
-          SHA="$(shasum -a 256 "$RUNNER_TEMP/$ASSET" | awk '{print $1}')"
-          SIZE="$(stat -f%z "$RUNNER_TEMP/$ASSET")"
-          cat > "$RUNNER_TEMP/meta-darwin-arm64-metal.json" <<EOF
-          {
-            "platform_key": "darwin-arm64-metal",
-            "filename": "${ASSET}",
-            "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}",
-            "sha256": "${SHA}",
-            "size": ${SIZE}
-          }
-          EOF
-      - uses: actions/upload-artifact@v4
+          python3 .github/scripts/assets.py darwin-arm64-metal "$STAGE" "$OUT_DIR"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
         with:
           name: asset-darwin-arm64-metal
-          path: |
-            ${{ runner.temp }}/geotier-*-darwin-arm64-metal.tar.gz
-            ${{ runner.temp }}/meta-darwin-arm64-metal.json
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
 
   build-linux-x86_64-cuda:
-    needs: resolve-tag
-    if: needs.resolve-tag.outputs.platforms == 'all' || needs.resolve-tag.outputs.platforms == 'linux'
+    needs: preflight
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     container:
-      image: nvidia/cuda:12.8.1-devel-ubuntu24.04
+      image: nvidia/cuda:12.8.1-devel-ubuntu24.04@sha256:520292dbb4f755fd360766059e62956e9379485d9e073bbd2f6e3c20c270ed66
     steps:
-      - uses: actions/checkout@v4
       - name: Install build tools
         shell: bash
         run: |
@@ -138,6 +115,12 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             cmake ninja-build git python3 ca-certificates
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
       - name: Patch & build static Linux x86_64 CUDA llama-server
         shell: bash
         run: |
@@ -168,7 +151,7 @@ jobs:
             apply_e8_metal_hybrid_id_v12_10.py apply_e8_metal_sram_cb_v12_11.py \
             apply_fused_situ_and_zeroshift_v12_12.py apply_fused_res_mix_v12_13.py \
             apply_cuda_situ_resmix_v12_13.py; do
-            [[ -f "runtime/$s" ]] && python3 "runtime/$s" "$OUT_DIR"
+            python3 "runtime/$s" "$OUT_DIR"
           done
 
           cmake -G Ninja -S "$OUT_DIR" -B "$OUT_DIR/build" \
@@ -178,49 +161,51 @@ jobs:
             -DLLAMA_CURL=OFF \
             -DGGML_CUDA=ON \
             -DGGML_STATIC=ON \
-            -DCMAKE_CUDA_ARCHITECTURES="${{ needs.resolve-tag.outputs.cuda_archs }}" \
+            -DCMAKE_CUDA_ARCHITECTURES="86;89;90;120" \
             -DLLAMA_BUILD_TESTS=ON
           cmake --build "$OUT_DIR/build" --target llama-server test-quantize-fns -j "$(nproc)"
           "$OUT_DIR/build/bin/test-quantize-fns"
 
-          TAG="${{ needs.resolve-tag.outputs.tag }}"
-          ASSET="geotier-${TAG}-linux-x86_64-cuda.tar.gz"
           STAGE="$RUNNER_TEMP/stage-linux-x86_64-cuda"
           mkdir -p "$STAGE"
           cp "$OUT_DIR/build/bin/llama-server" "$STAGE/llama-server"
           chmod +x "$STAGE/llama-server"
-          tar -czf "$RUNNER_TEMP/$ASSET" -C "$STAGE" llama-server
-
-          SHA="$(sha256sum "$RUNNER_TEMP/$ASSET" | awk '{print $1}')"
-          SIZE="$(stat -c%s "$RUNNER_TEMP/$ASSET")"
-          cat > "$RUNNER_TEMP/meta-linux-x86_64-cuda.json" <<EOF
-          {
-            "platform_key": "linux-x86_64-cuda",
-            "filename": "${ASSET}",
-            "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET}",
-            "sha256": "${SHA}",
-            "size": ${SIZE}
-          }
-          EOF
-      - uses: actions/upload-artifact@v4
+          python3 .github/scripts/assets.py linux-x86_64-cuda "$STAGE" "$OUT_DIR"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
         with:
           name: asset-linux-x86_64-cuda
-          path: |
-            ${{ runner.temp }}/geotier-*-linux-x86_64-cuda.tar.gz
-            ${{ runner.temp }}/meta-linux-x86_64-cuda.json
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
 
   build-win32-x86_64-cuda:
-    needs: resolve-tag
-    if: needs.resolve-tag.outputs.platforms == 'all' || needs.resolve-tag.outputs.platforms == 'win32'
+    needs: preflight
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: windows-2022
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
       - name: Install CUDA Toolkit 12.8
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $Installer = Join-Path $env:RUNNER_TEMP "cuda_12.8.1_windows_network.exe"
           curl.exe -fSL --retry 5 -o $Installer "https://developer.download.nvidia.com/compute/cuda/12.8.1/network_installers/cuda_12.8.1_windows_network.exe"
+          $Hash = (Get-FileHash $Installer -Algorithm SHA256).Hash
+          $Signature = Get-AuthenticodeSignature $Installer
+          if ($Hash -ne "779bee8ff557255c1cf5f36e0230f081675b9bb41e44be38839920cd5209bdeb" -or
+              $Signature.Status -ne "Valid" -or
+              $Signature.SignerCertificate.Subject -notmatch 'CN=NVIDIA Corporation(,|$)') {
+            throw "CUDA installer digest or signature mismatch"
+          }
           $p = Start-Process -FilePath $Installer -ArgumentList @("-s", "nvcc_12.8", "cublas_dev_12.8", "cudart_12.8", "curand_dev_12.8", "nvml_dev_12.8", "visual_studio_integration_12.8") -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "CUDA installer exited with code $($p.ExitCode)" }
           $CudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
@@ -233,6 +218,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $OutDir = Join-Path $env:RUNNER_TEMP "llama-cpp-e8g2"
           New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
           git -C $OutDir init -q
@@ -261,7 +247,7 @@ jobs:
             "apply_cuda_situ_resmix_v12_13.py"
           )
           foreach ($s in $scripts) {
-            if (Test-Path "runtime/$s") { python "runtime/$s" $OutDir }
+            python "runtime/$s" $OutDir
           }
 
           cmake -S $OutDir -B "$OutDir/build" -A x64 `
@@ -271,80 +257,73 @@ jobs:
             -DLLAMA_CURL=OFF `
             -DGGML_CUDA=ON `
             -DCUDAToolkit_ROOT="$env:CUDA_PATH" `
-            -DCMAKE_CUDA_ARCHITECTURES="${{ needs.resolve-tag.outputs.cuda_archs }}" `
+            -DCMAKE_CUDA_ARCHITECTURES="86;89;90;120" `
             -DLLAMA_BUILD_TESTS=ON
           cmake --build "$OutDir/build" --config Release --target llama-server test-quantize-fns -j $env:NUMBER_OF_PROCESSORS
           if ($LASTEXITCODE -ne 0) { throw "cmake --build failed with exit code $LASTEXITCODE" }
           & "$OutDir/build/bin/Release/test-quantize-fns.exe"
           if ($LASTEXITCODE -ne 0) { throw "test-quantize-fns.exe failed with exit code $LASTEXITCODE" }
 
-          $Tag = "${{ needs.resolve-tag.outputs.tag }}"
-          $Asset = "geotier-$Tag-win32-x86_64-cuda.zip"
           $Stage = Join-Path $env:RUNNER_TEMP "stage-win32-x86_64-cuda"
           New-Item -ItemType Directory -Force -Path $Stage | Out-Null
           Copy-Item "$OutDir/build/bin/Release/llama-server.exe" "$Stage/llama-server.exe"
           foreach ($dll in @("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll")) {
             Get-ChildItem "$env:CUDA_PATH/bin/$dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
           }
-          $ZipPath = Join-Path $env:RUNNER_TEMP $Asset
-          Compress-Archive -Path "$Stage/*" -DestinationPath $ZipPath -Force
-
-          $Sha = (Get-FileHash -Algorithm SHA256 $ZipPath).Hash.ToLower()
-          $Size = (Get-Item $ZipPath).Length
-          @{
-            platform_key = "win32-x86_64-cuda"
-            filename     = $Asset
-            url          = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$Tag/$Asset"
-            sha256       = $Sha
-            size         = $Size
-          } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $env:RUNNER_TEMP "meta-win32-x86_64-cuda.json") -Encoding UTF8
-      - uses: actions/upload-artifact@v4
+          python .github/scripts/assets.py win32-x86_64-cuda "$Stage" "$OutDir"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
         with:
           name: asset-win32-x86_64-cuda
-          path: |
-            ${{ runner.temp }}/geotier-*-win32-x86_64-cuda.zip
-            ${{ runner.temp }}/meta-win32-x86_64-cuda.json
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
 
-  publish-release:
-    needs: [resolve-tag, build-darwin-arm64-metal, build-linux-x86_64-cuda, build-win32-x86_64-cuda]
-    if: always() && (needs.build-darwin-arm64-metal.result == 'success' || needs.build-linux-x86_64-cuda.result == 'success' || needs.build-win32-x86_64-cuda.result == 'success')
+  verify:
+    needs: [build-darwin-arm64-metal, build-linux-x86_64-cuda, build-win32-x86_64-cuda]
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.build-darwin-arm64-metal.outputs.artifact }},${{ needs.build-linux-x86_64-cuda.outputs.artifact }},${{ needs.build-win32-x86_64-cuda.outputs.artifact }}
           path: dist
           merge-multiple: true
-      - name: Generate geotier-manifest.json and upload release assets
+      - run: python3 .github/scripts/assets.py verify
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
+        with:
+          name: verified
+          path: dist/geotier-*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: verify
+    if: github.repository == 'Luminary-Analytics/GeoTier-E8G2' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          path: dist
+          merge-multiple: true
+      - name: Compare draft downloads before publishing a new release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.resolve-tag.outputs.tag }}
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "GeoTier ${TAG}" --generate-notes
-          fi
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p geotier-manifest.json -D dist_existing 2>/dev/null || true
-          python3 - <<'PY'
-          import json, os, pathlib
-          tag = os.environ["TAG"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          assets = {}
-          existing = pathlib.Path("dist_existing/geotier-manifest.json")
-          if existing.is_file():
-              old = json.loads(existing.read_text(encoding="utf-8-sig"))
-              if isinstance(old.get("assets"), dict):
-                  assets.update(old["assets"])
-          for p in sorted(pathlib.Path("dist").rglob("meta-*.json")):
-              meta = json.loads(p.read_text(encoding="utf-8-sig"))
-              key = meta.pop("platform_key")
-              assets[key] = meta
-          manifest = {"version": tag, "repo": repo, "assets": assets}
-          with open("dist/geotier-manifest.json", "w", encoding="utf-8") as f:
-              json.dump(manifest, f, indent=2)
-              f.write("\n")
-          print(json.dumps(manifest, indent=2))
-          PY
-
-          mapfile -t FILES < <(find dist -type f \( -name 'geotier-*.tar.gz' -o -name 'geotier-*.zip' -o -name 'geotier-manifest.json' \))
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "${FILES[@]}" --clobber
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+          test "$(find dist -type f | wc -l)" -eq 4
+          gh release create "$RELEASE_TAG" dist/* --verify-tag --draft --generate-notes --title "GeoTier $RELEASE_TAG"
+          gh release download "$RELEASE_TAG" --dir downloaded
+          diff -qr dist downloaded
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+          gh release edit "$RELEASE_TAG" --draft=false
