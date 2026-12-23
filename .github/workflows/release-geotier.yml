@@ -70,7 +70,7 @@ jobs:
             apply_e8_metal_mma_v12_8.py apply_e8_metal_mma_id_v12_9.py \
             apply_e8_metal_hybrid_id_v12_10.py apply_e8_metal_sram_cb_v12_11.py \
             apply_fused_situ_and_zeroshift_v12_12.py apply_fused_res_mix_v12_13.py \
-            apply_cuda_situ_resmix_v12_13.py; do
+            apply_cuda_situ_resmix_v12_13.py apply_matryoshka_e8.py; do
             python3 "runtime/$s" "$OUT_DIR"
           done
 
@@ -150,7 +150,7 @@ jobs:
             apply_e8_metal_mma_v12_8.py apply_e8_metal_mma_id_v12_9.py \
             apply_e8_metal_hybrid_id_v12_10.py apply_e8_metal_sram_cb_v12_11.py \
             apply_fused_situ_and_zeroshift_v12_12.py apply_fused_res_mix_v12_13.py \
-            apply_cuda_situ_resmix_v12_13.py; do
+            apply_cuda_situ_resmix_v12_13.py apply_matryoshka_e8.py; do
             python3 "runtime/$s" "$OUT_DIR"
           done
 
@@ -159,6 +159,17 @@ jobs:
             -DBUILD_SHARED_LIBS=OFF \
             -DLLAMA_OPENSSL=OFF \
             -DLLAMA_CURL=OFF \
+            -DGGML_NATIVE=OFF \
+            -DGGML_AVX=ON \
+            -DGGML_AVX2=ON \
+            -DGGML_BMI2=ON \
+            -DGGML_FMA=ON \
+            -DGGML_F16C=ON \
+            -DGGML_AVX_VNNI=OFF \
+            -DGGML_AVX512=OFF \
+            -DGGML_AVX512_VBMI=OFF \
+            -DGGML_AVX512_VNNI=OFF \
+            -DGGML_AVX512_BF16=OFF \
             -DGGML_CUDA=ON \
             -DGGML_STATIC=ON \
             -DCMAKE_CUDA_ARCHITECTURES="86;89;90;120" \
@@ -249,7 +260,7 @@ jobs:
             "apply_e8_metal_mma_v12_8.py", "apply_e8_metal_mma_id_v12_9.py",
             "apply_e8_metal_hybrid_id_v12_10.py", "apply_e8_metal_sram_cb_v12_11.py",
             "apply_fused_situ_and_zeroshift_v12_12.py", "apply_fused_res_mix_v12_13.py",
-            "apply_cuda_situ_resmix_v12_13.py"
+            "apply_cuda_situ_resmix_v12_13.py", "apply_matryoshka_e8.py"
           )
           foreach ($s in $scripts) {
             python "runtime/$s" $OutDir
@@ -260,6 +271,17 @@ jobs:
             -DBUILD_SHARED_LIBS=OFF `
             -DLLAMA_OPENSSL=OFF `
             -DLLAMA_CURL=OFF `
+            -DGGML_NATIVE=OFF `
+            -DGGML_AVX=ON `
+            -DGGML_AVX2=ON `
+            -DGGML_BMI2=ON `
+            -DGGML_FMA=ON `
+            -DGGML_F16C=ON `
+            -DGGML_AVX_VNNI=OFF `
+            -DGGML_AVX512=OFF `
+            -DGGML_AVX512_VBMI=OFF `
+            -DGGML_AVX512_VNNI=OFF `
+            -DGGML_AVX512_BF16=OFF `
             -DGGML_CUDA=ON `
             -DCUDAToolkit_ROOT="$env:CUDA_PATH" `
             -DCMAKE_CUDA_ARCHITECTURES="86;89;90;120" `

@@ -92,8 +92,22 @@ fi
 if [[ -f "${RUNTIME_DIR}/apply_geotier_v11_large_batch_rs.py" ]]; then
   python3 "${RUNTIME_DIR}/apply_geotier_v11_large_batch_rs.py" "${OUT_DIR}"
 fi
+for s in \
+  apply_e8_metal_tiled_v12_4.py apply_e8_metal_fast_v12_5.py \
+  apply_e8_metal_v12_6.py apply_e8_metal_prerot_v12_7.py \
+  apply_e8_metal_mma_v12_8.py apply_e8_metal_mma_id_v12_9.py \
+  apply_e8_metal_hybrid_id_v12_10.py apply_e8_metal_sram_cb_v12_11.py \
+  apply_fused_situ_and_zeroshift_v12_12.py apply_fused_res_mix_v12_13.py \
+  apply_cuda_situ_resmix_v12_13.py apply_matryoshka_e8.py; do
+  if [[ -f "${RUNTIME_DIR}/${s}" ]]; then
+    python3 "${RUNTIME_DIR}/${s}" "${OUT_DIR}"
+  fi
+done
 
 CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=ON)
+if [[ "$(uname -m)" == "x86_64" ]]; then
+  CMAKE_ARGS+=(-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_BMI2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX_VNNI=OFF -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF)
+fi
 if [[ "${BACKEND}" == "--cuda" ]]; then
   export PATH="/usr/local/cuda/bin:${PATH}"
   NVCC_PATH="$(command -v nvcc || true)"
