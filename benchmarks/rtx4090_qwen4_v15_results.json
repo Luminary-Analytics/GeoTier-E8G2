@@ -1,0 +1,110 @@
+[
+  {
+    "label": "rtx4090_qwen4_v14_e8rm13_mtp",
+    "boot_s": 7.0,
+    "vram_delta_mib": 9289,
+    "agg_tok_s": 75.76,
+    "peak_tok_s": 214.31,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 5.6,
+        "tg_tps": 51.2,
+        "tg_n": 96,
+        "tg_ms": 1874.8,
+        "acc": "66/115",
+        "sample": "    \"\"\"\n    graph: adjacency dict {node: [(neighbor, weight), ...]}\n    Returns: {node: shortest_distance} from start\n    \"\"\"\n    distances "
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 367.8,
+        "tg_tps": 75.52,
+        "tg_n": 128,
+        "tg_ms": 1695.0,
+        "acc": "99/108",
+        "sample": "    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA ="
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 420.8,
+        "tg_tps": 78.88,
+        "tg_n": 128,
+        "tg_ms": 1622.6,
+        "acc": "101/101",
+        "sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 3.7,
+        "tg_tps": 214.31,
+        "tg_n": 64,
+        "tg_ms": 298.6,
+        "acc": "46/65",
+        "sample": " Solve for x:\n3x + 7 = 28\n3x = 28 - 7 = 21\nx = 21 \u00f7 3 = 7\n2. Substitute x = 7 into x^2 - 5x + 1:\n7^"
+      }
+    ],
+    "lumi_tools": {
+      "n_tool_calls": 2,
+      "names": [
+        "read_file:{\"path\":\"src/app.py\"}",
+        "read_file:{\"path\":\"tests/test_app.py\"}"
+      ],
+      "pp_tps": 15.4,
+      "tg_tps": 253.76
+    }
+  },
+  {
+    "label": "rtx4090_qwen4_v15_convex_e8rm13_mtp",
+    "boot_s": 5.0,
+    "vram_delta_mib": 10787,
+    "agg_tok_s": 72.3,
+    "peak_tok_s": 182.45,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 3.0,
+        "tg_tps": 53.09,
+        "tg_n": 96,
+        "tg_ms": 1808.3,
+        "acc": "67/111",
+        "sample": "    \"\"\"\n    graph: adjacency dict {node: [(neighbor, weight), ...]}\n    Returns: {node: shortest_distance} from start\n    \"\"\"\n    distances "
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 359.2,
+        "tg_tps": 70.12,
+        "tg_n": 128,
+        "tg_ms": 1825.4,
+        "acc": "97/116",
+        "sample": "    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA ="
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 407.8,
+        "tg_tps": 72.36,
+        "tg_n": 128,
+        "tg_ms": 1769.0,
+        "acc": "101/101",
+        "sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 6.3,
+        "tg_tps": 182.45,
+        "tg_n": 64,
+        "tg_ms": 350.8,
+        "acc": "46/66",
+        "sample": " Solve for x: 3x + 7 = 28 \u2192 3x = 21 \u2192 x = 7\n2. Substitute into expression: x^2 - 5x + 1 = 7^2 - 5(7) + 1 = 49 - "
+      }
+    ],
+    "lumi_tools": {
+      "n_tool_calls": 2,
+      "names": [
+        "read_file:{\"path\":\"src/app.py\"}",
+        "read_file:{\"path\":\"tests/test_app.py\"}"
+      ],
+      "pp_tps": 17.0,
+      "tg_tps": 44.64
+    }
+  }
+]

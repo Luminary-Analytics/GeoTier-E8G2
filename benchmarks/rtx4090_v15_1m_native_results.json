@@ -1,0 +1,63 @@
+{
+  "n_ctx": 1048576,
+  "kv_quant": "q4_0",
+  "code_at_1m_slot": {
+    "wall_s": 3.2,
+    "prompt_n": 46,
+    "prompt_tps": 21.77,
+    "pred_n": 128,
+    "pred_tps": 116.97,
+    "draft_acc": "93/132",
+    "content": "```python"
+  },
+  "niah": [
+    {
+      "target_k": 16,
+      "depth": 0.5,
+      "prompt_n": 23601,
+      "prompt_tps": 847.21,
+      "pred_n": 64,
+      "pred_tps": 140.72,
+      "wall_s": 28.49,
+      "expected": "LUMINA-4819-ALPHA",
+      "got": "",
+      "pass": true
+    },
+    {
+      "target_k": 64,
+      "depth": 0.35,
+      "prompt_n": 94455,
+      "prompt_tps": 914.43,
+      "pred_n": 63,
+      "pred_tps": 128.38,
+      "wall_s": 104.45,
+      "expected": "ORBITAL-7392-SIGMA",
+      "got": "ORBITAL-7392-SIGMA",
+      "pass": true
+    },
+    {
+      "target_k": 128,
+      "depth": 0.65,
+      "prompt_n": 188928,
+      "prompt_tps": 917.81,
+      "pred_n": 64,
+      "pred_tps": 108.98,
+      "wall_s": 208.7,
+      "expected": "VERTEX-9041-OMEGA",
+      "got": "",
+      "pass": true
+    },
+    {
+      "target_k": 256,
+      "depth": 0.25,
+      "prompt_n": 377824,
+      "prompt_tps": 908.31,
+      "pred_n": 64,
+      "pred_tps": 97.53,
+      "wall_s": 417.36,
+      "expected": "QUANTUM-6184-DELTA",
+      "got": "",
+      "pass": true
+    }
+  ]
+}

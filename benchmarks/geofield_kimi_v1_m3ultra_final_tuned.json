@@ -1,0 +1,157 @@
+[
+  {
+    "label": "v1_strict16_dspark64_p55",
+    "agg_tok_s": 16.48,
+    "peak_tok_s": 23.9,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 20.4,
+        "tg_tps": 17.08,
+        "tg_n": 64,
+        "tg_ms": 3746.9,
+        "acc": "50/61",
+        "sample": "    distances = {node: float('inf') for node in graph}\n    distances[start] = 0\n    heap = [(0, start)]\n    while heap:\n        current_dist"
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 23.2,
+        "tg_tps": 13.37,
+        "tg_n": 128,
+        "tg_ms": 9576.0,
+        "acc": "87/128",
+        "sample": "    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA ="
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 23.4,
+        "tg_tps": 23.9,
+        "tg_n": 128,
+        "tg_ms": 5355.3,
+        "acc": "111/112",
+        "sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 20.7,
+        "tg_tps": 13.85,
+        "tg_n": 64,
+        "tg_ms": 4619.4,
+        "acc": "48/89",
+        "sample": " Solve for x: 3x + 7 = 28 \u2192 3x = 21 \u2192 x = 7.\n2. Compute x^2 - 5x + 1 = 7^2 - 5(7) + 1 = 49 - 35 + 1 = "
+      }
+    ],
+    "lumi_tools": {
+      "n_tool_calls": 2,
+      "names": [
+        "read_file:{\"path\":\"src/app.py\"}",
+        "read_file:{\"path\":\"tests/test_app.py\"}"
+      ],
+      "leaked_xtml": false,
+      "pp_tps": 23.5,
+      "tg_tps": 9.44
+    }
+  },
+  {
+    "label": "v1_bc035_dspark64_p55",
+    "agg_tok_s": 21.51,
+    "peak_tok_s": 30.83,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 24.9,
+        "tg_tps": 15.09,
+        "tg_n": 64,
+        "tg_ms": 4242.2,
+        "acc": "40/72",
+        "sample": "    # Initialize distances and previous nodes\n    distances = {node: float('inf') for node in graph}\n    distances[start] = 0\n    previous ="
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 41.3,
+        "tg_tps": 21.4,
+        "tg_n": 128,
+        "tg_ms": 5980.3,
+        "acc": "96/124",
+        "sample": "    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA ="
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 41.8,
+        "tg_tps": 30.83,
+        "tg_n": 128,
+        "tg_ms": 4151.4,
+        "acc": "109/114",
+        "sample": "    def __init__(self, cap: int = 128):\n        self.cap = cap\n        self._d = OrderedDict()\n    def get(self, key):\n        if key not in"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 26.2,
+        "tg_tps": 18.42,
+        "tg_n": 64,
+        "tg_ms": 3474.9,
+        "acc": "45/57",
+        "sample": " 3x + 7 = 28\n2. 3x = 21\n3. x = 7\n4. x^2 - 5x + 1 = 7^2 - 5(7) + 1 = 49 - 35 + 1 = 14"
+      }
+    ],
+    "lumi_tools": {
+      "n_tool_calls": 1,
+      "names": [
+        "read_file:{}"
+      ],
+      "leaked_xtml": false,
+      "pp_tps": 39.3,
+      "tg_tps": 9.0
+    }
+  },
+  {
+    "label": "v1_bc025_dspark64_p55",
+    "agg_tok_s": 18.33,
+    "peak_tok_s": 25.24,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 25.7,
+        "tg_tps": 10.23,
+        "tg_n": 64,
+        "tg_ms": 6255.6,
+        "acc": "22/31",
+        "sample": "    queue = [(0, start, {})]  # Initialize queue with start node\n    while queue:\n        current = queue.pop()\n        if current[0] > 0:\n "
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 45.0,
+        "tg_tps": 25.24,
+        "tg_n": 128,
+        "tg_ms": 5071.5,
+        "acc": "103/139",
+        "sample": "    SESSION_START = \"session.start\"\n    SESSION_END = \"session.end\"\n    STEP_START = \"step.start\"\n    STEP_END = \"step.end\"\n    TEXT_DELTA ="
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 45.4,
+        "tg_tps": 23.75,
+        "tg_n": 128,
+        "tg_ms": 5389.8,
+        "acc": "99/130",
+        "sample": "    def __init__(self, capacity):\n        self._d = OrderedDict()\n        self._capacity = capacity\n    def get(self, key):\n        if key n"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 26.9,
+        "tg_tps": 15.13,
+        "tg_n": 64,
+        "tg_ms": 4229.0,
+        "acc": "38/48",
+        "sample": " 3x + 7 = 28\n3x = 28 - 7\n3x = 21\nx = 21/3 = 7\n2. x^2 - 5x + 1 = 7^2 - 5(7) + 1 = 49"
+      }
+    ],
+    "lumi_tools": {
+      "n_tool_calls": 0,
+      "names": [],
+      "leaked_xtml": false,
+      "pp_tps": 42.2,
+      "tg_tps": 10.28
+    }
+  }
+]

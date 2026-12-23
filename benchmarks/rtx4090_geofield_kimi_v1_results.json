@@ -1,0 +1,44 @@
+{
+  "label": "tier2_ram28g_direct",
+  "gpu": "NVIDIA GeForce RTX 4090 24GB",
+  "ram_wsl_gib": 49,
+  "model": "GeoField-Kimi-v1 (2.8T -> 336E-v2 + 249MiB LoRA + DSpark-Q4_0)",
+  "runs": [
+    {
+      "id": "algebra_gate",
+      "wall_s": 148.39,
+      "pp_n": 123,
+      "pp_tps": 2.47,
+      "tg_n": 64,
+      "tg_tps": 0.64,
+      "draft_acc": "46/100",
+      "content": "",
+      "reasoning": "I need respond math. Solve 3x+7=28 -> 3x=21 -> x=7. x^2 -5x +1 =49-35+1=16. Should brief steps and final number. Could present concise. Ensure no issue. Could respond with steps and final 16",
+      "tool_calls": []
+    },
+    {
+      "id": "lumi_refactor_lru",
+      "wall_s": 249.03,
+      "pp_n": 49,
+      "pp_tps": 1.74,
+      "tg_n": 96,
+      "tg_tps": 0.43,
+      "draft_acc": "60/218",
+      "content": "",
+      "reasoning": "I need write concise Python LRUCache class using OrderedDict with get and put capacity=128. Code only. Should decide exact code. Should include class init capacity default 128, get returns -1 perhaps?",
+      "tool_calls": []
+    },
+    {
+      "id": "lumi_parallel_tools",
+      "wall_s": 276.59,
+      "pp_n": 178,
+      "pp_tps": 1.85,
+      "tg_n": 96,
+      "tg_tps": 0.53,
+      "draft_acc": "53/182",
+      "content": "",
+      "reasoning": "I need read both files in parallel. Tools only read_file. Should read both in parallel. I have no parallel namespace tool, but can call two read_file tools in parallel? The instruction says read both ",
+      "tool_calls": []
+    }
+  ]
+}

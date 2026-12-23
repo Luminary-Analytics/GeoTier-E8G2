@@ -1,0 +1,82 @@
+[
+  {
+    "label": "rtx4090_v14_e8rm13_ngl99",
+    "vram_mib": 23076,
+    "agg_tok_s": 238.49,
+    "peak_tok_s": 280.64,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 6.7,
+        "tg_tps": 188.52,
+        "tg_n": 96,
+        "tg_ms": 509.2,
+        "acc": "66/115"
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 358.8,
+        "tg_tps": 261.83,
+        "tg_n": 128,
+        "tg_ms": 488.9,
+        "acc": "99/108"
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 392.6,
+        "tg_tps": 280.64,
+        "tg_n": 128,
+        "tg_ms": 456.1,
+        "acc": "101/101"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 7.2,
+        "tg_tps": 220.63,
+        "tg_n": 64,
+        "tg_ms": 290.1,
+        "acc": "46/65"
+      }
+    ]
+  },
+  {
+    "label": "rtx4090_v15_convex_e8rm13_ngl99",
+    "vram_mib": 23087,
+    "agg_tok_s": 196.66,
+    "peak_tok_s": 239.81,
+    "prompts": [
+      {
+        "id": "code_dijkstra",
+        "pp_tps": 5.3,
+        "tg_tps": 147.52,
+        "tg_n": 96,
+        "tg_ms": 650.8,
+        "acc": "67/111"
+      },
+      {
+        "id": "lumi_edit_128",
+        "pp_tps": 390.9,
+        "tg_tps": 213.98,
+        "tg_n": 128,
+        "tg_ms": 598.2,
+        "acc": "97/116"
+      },
+      {
+        "id": "lumi_refactor_lru",
+        "pp_tps": 408.1,
+        "tg_tps": 239.81,
+        "tg_n": 128,
+        "tg_ms": 533.8,
+        "acc": "101/101"
+      },
+      {
+        "id": "algebra_gate",
+        "pp_tps": 5.6,
+        "tg_tps": 192.49,
+        "tg_n": 64,
+        "tg_ms": 332.5,
+        "acc": "46/66"
+      }
+    ]
+  }
+]
