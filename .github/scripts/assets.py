@@ -10,6 +10,7 @@ import tarfile
 import zipfile
 
 PLATFORMS = ("darwin-arm64-metal", "linux-x86_64-cuda", "win32-x86_64-cuda")
+WINDOWS_DLLS = ("cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll")
 LICENSES = {"LICENSE", "LICENSE-llama.cpp", "THIRD-PARTY-NOTICES.txt"}
 
 
@@ -33,15 +34,21 @@ def metadata(archive):
             "url": f"https://github.com/{repo}/releases/download/{tag}/{archive.name}"}
 
 
+def stage_windows(cuda_bin, stage):
+    """Fail before compiling if the toolkit only has the import libraries."""
+    stage.mkdir()
+    for name in WINDOWS_DLLS:
+        library = cuda_bin / name
+        if not library.is_file() or library.is_symlink() or not library.stat().st_size:
+            raise ValueError(f"Missing or invalid CUDA runtime library: {name}")
+        shutil.copyfile(library, stage / name)
+
+
 def check_files(platform, names):
     windows = platform.startswith("win32")
     required = LICENSES | {"llama-server.exe" if windows else "llama-server"}
     if windows:
-        for stem in ("cudart64", "cublas64", "cublasLt64"):
-            libs = [name for name in names if re.fullmatch(stem + r"_\d+\.dll", name)]
-            if len(libs) != 1:
-                raise ValueError(f"Expected one {stem} library")
-            required.update(libs)
+        required.update(WINDOWS_DLLS)
     if sorted(names) != sorted(required):
         raise ValueError(f"Incomplete or unexpected files for {platform}")
 
@@ -94,7 +101,10 @@ def verify(dist):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["verify"]:
+    if sys.argv[1:2] == ["stage-windows"]:
+        _, _, cuda_bin, stage = sys.argv
+        stage_windows(Path(cuda_bin), Path(stage))
+    elif sys.argv[1:] == ["verify"]:
         verify(Path("dist"))
     else:
         _, platform, stage, upstream = sys.argv

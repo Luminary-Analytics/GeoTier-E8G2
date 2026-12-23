@@ -206,7 +206,7 @@ jobs:
               $Signature.SignerCertificate.Subject -notmatch 'CN=NVIDIA Corporation(,|$)') {
             throw "CUDA installer digest or signature mismatch"
           }
-          $p = Start-Process -FilePath $Installer -ArgumentList @("-s", "nvcc_12.8", "cublas_dev_12.8", "cudart_12.8", "curand_dev_12.8", "nvml_dev_12.8", "visual_studio_integration_12.8") -Wait -PassThru
+          $p = Start-Process -FilePath $Installer -ArgumentList @("-s", "nvcc_12.8", "cublas_12.8", "cublas_dev_12.8", "cudart_12.8", "curand_dev_12.8", "nvml_dev_12.8", "visual_studio_integration_12.8") -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "CUDA installer exited with code $($p.ExitCode)" }
           $CudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
           if (-not (Test-Path "$CudaPath\bin\nvcc.exe")) { throw "nvcc.exe not found under $CudaPath" }
@@ -214,6 +214,11 @@ jobs:
           "CUDA_PATH_V12_8=$CudaPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "$CudaPath\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & "$CudaPath\bin\nvcc.exe" --version
+      - name: Stage required CUDA runtime libraries before compiling
+        shell: pwsh
+        run: |
+          $Stage = Join-Path $env:RUNNER_TEMP "stage-win32-x86_64-cuda"
+          python .github/scripts/assets.py stage-windows "$env:CUDA_PATH/bin" "$Stage"
       - name: Patch & build Windows x86_64 CUDA llama-server
         shell: pwsh
         run: |
@@ -265,11 +270,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "test-quantize-fns.exe failed with exit code $LASTEXITCODE" }
 
           $Stage = Join-Path $env:RUNNER_TEMP "stage-win32-x86_64-cuda"
-          New-Item -ItemType Directory -Force -Path $Stage | Out-Null
           Copy-Item "$OutDir/build/bin/Release/llama-server.exe" "$Stage/llama-server.exe"
-          foreach ($dll in @("cudart64_*.dll", "cublas64_*.dll", "cublasLt64_*.dll")) {
-            Get-ChildItem "$env:CUDA_PATH/bin/$dll" -ErrorAction SilentlyContinue | Copy-Item -Destination $Stage
-          }
           python .github/scripts/assets.py win32-x86_64-cuda "$Stage" "$OutDir"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         id: upload

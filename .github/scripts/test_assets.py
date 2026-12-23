@@ -36,6 +36,20 @@ class Assets(unittest.TestCase):
         self.assertEqual(set(manifest["assets"]), set(assets.PLATFORMS))
         self.assertEqual(manifest["source"], os.environ["GITHUB_SHA"])
 
+    def test_windows_stage_selects_only_required_runtime_libraries(self):
+        cuda_bin = self.dist.parent / "win32-x86_64-cuda"
+        (cuda_bin / "cublas64_11.dll").write_bytes(b"other toolkit")
+        stage = self.dist.parent / "stage"
+        assets.stage_windows(cuda_bin, stage)
+        self.assertEqual({p.name for p in stage.iterdir()},
+                         {"cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll"})
+
+    def test_missing_cublas_runtime_stops_staging(self):
+        cuda_bin = self.dist.parent / "win32-x86_64-cuda"
+        (cuda_bin / "cublas64_12.dll").unlink()
+        with self.assertRaisesRegex(ValueError, "cublas64_12"):
+            assets.stage_windows(cuda_bin, self.dist.parent / "stage")
+
     def test_incomplete(self):
         next(self.dist.glob("meta-*.json")).unlink()
         with self.assertRaises(ValueError):
