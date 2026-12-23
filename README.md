@@ -17,6 +17,14 @@ revisions. For reproducible evaluation, build from a recorded source commit
 and record the upstream llama.cpp revision and patch list. The paper describes
 v12.3. The release workflow applies additional patches through v12.13.
 
+**Windows v12.13 compatibility.** The published ZIP includes the CUDA runtime
+but omits two libraries the server imports, `cublas64_12.dll` and
+`cublasLt64_12.dll`. It requires an existing installation of those libraries.
+Use the [official NVIDIA CUDA toolkit](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-installation-guide-microsoft-windows/index.html)
+for cuBLAS. Avoid third-party DLL downloads. The updated packaging workflow
+checks for all three libraries before compiling. Windows machines also need a
+compatible NVIDIA driver and Microsoft Visual C++ runtime.
+
 Manual workflow runs build and verify all three platforms without publishing.
 For the next release, push a fresh version tag pointing to a reviewed commit on
 main. The workflow requires three matching platform archives, checks their
