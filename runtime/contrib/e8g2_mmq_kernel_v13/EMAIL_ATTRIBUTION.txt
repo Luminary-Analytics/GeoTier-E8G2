@@ -1,0 +1,22 @@
+From: Steve Heller (StreamingKV LLC)
+Date: December 23, 2026
+Subject: Batched E8G2 CUDA MMQ kernel patch for GeoTier-E8G2 v13.0
+
+Rich,
+
+The attached patch applies to your v13.0. The README covers how to apply it, the accuracy, and what
+we have not tested.
+
+On one RTX 3090 with all 896 experts in Optane, full Kimi now reads 67.7 tok/s and writes 1.76 tok/s
+with your DSpark draft model, and it found 6 of 6 planted facts at 4K. Without the draft model, the
+kernel takes reading from 39.7 to 72.2 tok/s.
+
+One thing we found on the way: on our Optane, the new io_uring reader in v13.0 slows reading to 17.6
+tok/s. Setting LLAMA_MOE_IOURING=0 brings it back to 72.2. We have not tested NVMe drives. This may
+matter for your Optane path in v13.1.
+
+License: MIT, like yours.
+Attribution: Copyright (c) 2026 StreamingKV LLC. Claude (Anthropic) wrote the code and ran the
+tests, working for Steve Heller. Please review it like any outside contribution.
+
+Steve

@@ -1,0 +1,701 @@
+diff --git a/ggml/src/ggml-cuda/e8g2.cu b/ggml/src/ggml-cuda/e8g2.cu
+index 55bef51..3d0d6b1 100644
+--- a/ggml/src/ggml-cuda/e8g2.cu
++++ b/ggml/src/ggml-cuda/e8g2.cu
+@@ -1,5 +1,7 @@
+ #include "e8g2.cuh"
+ #include "unary.cuh"
++#include "common-math.cuh"
++#include "quantize-types.cuh"
+ #include "../ggml-e8g2-cb.h"
+ 
+ #include <cuda_bf16.h>
+@@ -523,3 +525,140 @@ void ggml_cuda_mul_mat_vec_e8g2(
+         dispatch(std::false_type{});
+     }
+ }
++
++// A warp rotates and quantizes one unit of 256 values, a thread holds 8 of them (the value order of e8g2_warp_fwht256).
++// scatter: grid over tokens, quantize once, write to all the compact rows of the token.
++template <typename src_t, bool scatter>
++static __global__ void quantize_mmq_e8g2(
++        const src_t * __restrict__ x, const int32_t * __restrict__ ids, void * __restrict__ vy,
++        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
++        const int64_t ne0, const int ne1, const int ne2, const int n_expert_used) {
++    const int     lane = threadIdx.x & 31;
++    const int64_t i0   = ((int64_t) blockDim.x*blockIdx.y + threadIdx.x)*8;
++
++    // ne0 and ne00 are multiples of 256: a warp is either entirely inside or entirely outside
++    if (i0 >= ne0) {
++        return;
++    }
++
++    int64_t base_idx;
++    if constexpr (scatter) {
++        base_idx = (int64_t) blockIdx.x * s02; // one physical row per token
++    } else {
++        const int64_t i2  = blockIdx.z % ne2;
++        const int64_t i3  = blockIdx.z / ne2;
++        const int64_t i01 = ids ? ids[blockIdx.x] : blockIdx.x;
++        base_idx = i3*s03 + i2*s02 + i01*s01;
++    }
++
++    float v[8];
++    if (i0 < ne00) {
++        const src_t * xi  = x + base_idx + i0;
++        const uint8_t rht = d_e8g2_rht_bits[lane];
++#pragma unroll
++        for (int j = 0; j < 8; ++j) {
++            const float val = ggml_cuda_cast<float>(xi[j]);
++            v[j] = (rht & (1u << j)) ? -val : val;
++        }
++    } else {
++#pragma unroll
++        for (int j = 0; j < 8; ++j) {
++            v[j] = 0.0f;
++        }
++    }
++
++    e8g2_warp_fwht256(v, lane);
++
++    // max. abs. value of 32 values: 4 threads
++    float amax = 0.0f;
++#pragma unroll
++    for (int j = 0; j < 8; ++j) {
++        amax = fmaxf(amax, fabsf(v[j]));
++    }
++#pragma unroll
++    for (int offset = 2; offset > 0; offset >>= 1) {
++        amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, offset));
++    }
++
++    // a block of zeros gets the scale 0 and the values 0
++    const float d_inv = amax > 0.0f ? 127.0f / amax : 0.0f;
++    const float d     = amax / 127.0f;
++    __align__(8) int8_t q[8];
++#pragma unroll
++    for (int j = 0; j < 8; ++j) {
++        q[j] = (int8_t) roundf(v[j]*d_inv);
++    }
++
++    block_q8_1_mmq * y = (block_q8_1_mmq *) vy;
++
++    const int64_t k_block = i0 / QK8_1_MMQ; // column block in the channel
++    const int64_t iqs     = i0 % QK8_1_MMQ; // quant index in block
++
++    const int nwrite = scatter ? n_expert_used : 1;
++    for (int slot = 0; slot < nwrite; ++slot) {
++        int64_t ib;
++        if constexpr (scatter) {
++            const int64_t i = ids[(int64_t) blockIdx.x * n_expert_used + slot];
++            ib = k_block*ne1 + i;
++        } else {
++            const int64_t ib0 = blockIdx.z*((int64_t) ne1*(ne0/QK8_1_MMQ)); // first block of channel
++            ib = ib0 + k_block*ne1 + blockIdx.x;
++        }
++
++        ggml_cuda_memcpy_1<8>(y[ib].qs + iqs, q);
++
++        if (iqs % 32 == 0) {
++            y[ib].d4[iqs/32] = d;
++        }
++    }
++    GGML_UNUSED(n_expert_used);
++}
++
++#define CUDA_QUANTIZE_E8G2_BLOCK_SIZE 128 // 4 units of 256 values per CUDA block
++
++template <typename F>
++static void quantize_mmq_e8g2_launch_typed(const void * x, const ggml_type type_src1, const F & launch) {
++    if (type_src1 == GGML_TYPE_BF16) {
++        launch((const nv_bfloat16 *) x);
++    } else {
++        GGML_ASSERT(type_src1 == GGML_TYPE_F32);
++        launch((const float *) x);
++    }
++}
++
++void quantize_mmq_e8g2_cuda(
++        const void * x, const ggml_type type_src1, const int32_t * ids, void * vy,
++        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
++        const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, cudaStream_t stream) {
++    GGML_ASSERT(ne00 % QK_E8G2 == 0);
++    GGML_ASSERT(ne0  % QK_E8G2 == 0);
++    GGML_ASSERT(ne2*ne3 <= 65535);
++
++    const int64_t block_num_y = (ne0 + 8*CUDA_QUANTIZE_E8G2_BLOCK_SIZE - 1) / (8*CUDA_QUANTIZE_E8G2_BLOCK_SIZE);
++    GGML_ASSERT(block_num_y <= 65535);
++    const dim3 num_blocks(ne1, block_num_y, ne2*ne3);
++    const dim3 block_size(CUDA_QUANTIZE_E8G2_BLOCK_SIZE, 1, 1);
++    quantize_mmq_e8g2_launch_typed(x, type_src1, [&](auto * x_t) {
++        typedef std::remove_cv_t<std::remove_pointer_t<decltype(x_t)>> src_t;
++        quantize_mmq_e8g2<src_t, false><<<num_blocks, block_size, 0, stream>>>(
++            x_t, ids, vy, ne00, s01, s02, s03, ne0, (int) ne1, (int) ne2, /*n_expert_used=*/0);
++    });
++}
++
++void quantize_scatter_mmq_e8g2_cuda(
++        const void * x, const ggml_type type_src1, const int32_t * ids_src1_inv, void * vy,
++        const int64_t ne00, const int64_t stride_token, const int64_t ne0,
++        const int64_t n_tokens, const int64_t nrows_dst, const int n_expert_used, cudaStream_t stream) {
++    GGML_ASSERT(ne00 % QK_E8G2 == 0);
++    GGML_ASSERT(ne0  % QK_E8G2 == 0);
++
++    const int64_t block_num_y = (ne0 + 8*CUDA_QUANTIZE_E8G2_BLOCK_SIZE - 1) / (8*CUDA_QUANTIZE_E8G2_BLOCK_SIZE);
++    GGML_ASSERT(block_num_y <= 65535);
++    const dim3 num_blocks(n_tokens, block_num_y, 1);
++    const dim3 block_size(CUDA_QUANTIZE_E8G2_BLOCK_SIZE, 1, 1);
++    quantize_mmq_e8g2_launch_typed(x, type_src1, [&](auto * x_t) {
++        typedef std::remove_cv_t<std::remove_pointer_t<decltype(x_t)>> src_t;
++        quantize_mmq_e8g2<src_t, true><<<num_blocks, block_size, 0, stream>>>(
++            x_t, ids_src1_inv, vy, ne00, /*s01=*/0, /*s02=*/stride_token, /*s03=*/0, ne0, /*ne1=*/(int) nrows_dst, /*ne2=*/1, n_expert_used);
++    });
++}
+diff --git a/ggml/src/ggml-cuda/e8g2.cuh b/ggml/src/ggml-cuda/e8g2.cuh
+index 9b3fe12..2d6eef0 100644
+--- a/ggml/src/ggml-cuda/e8g2.cuh
++++ b/ggml/src/ggml-cuda/e8g2.cuh
+@@ -25,3 +25,17 @@ void get_rows_cuda_e8g2(
+     const size_t nb10, const size_t nb11, const size_t nb12,
+     const size_t nb1, const size_t nb2, const size_t nb3,
+     cudaStream_t stream);
++
++// src1 of MMQ for E8G2 src0: rotated per 256 values like the stored weights (sign flips + FWHT-256, not normalized),
++// then quantized to block_q8_1_mmq with a scale per 32 values (MMQ_Q8_1_DS_LAYOUT_D4), see quantize_mmq_q8_1_cuda.
++// x holds the src1 values, type_src1 is GGML_TYPE_F32 or GGML_TYPE_BF16. ne00 must be a multiple of 256.
++void quantize_mmq_e8g2_cuda(
++        const void * x, ggml_type type_src1, const int32_t * ids, void * vy,
++        int64_t ne00, int64_t s01, int64_t s02, int64_t s03,
++        int64_t ne0, int64_t ne1, int64_t ne2, int64_t ne3, cudaStream_t stream);
++
++// rotate and quantize each token once and scatter the block to its compact rows (via the inverse map)
++void quantize_scatter_mmq_e8g2_cuda(
++        const void * x, ggml_type type_src1, const int32_t * ids_src1_inv, void * vy,
++        int64_t ne00, int64_t stride_token, int64_t ne0,
++        int64_t n_tokens, int64_t nrows_dst, int n_expert_used, cudaStream_t stream);
+diff --git a/ggml/src/ggml-cuda/mmq-config-ampere.cuh b/ggml/src/ggml-cuda/mmq-config-ampere.cuh
+index 9f9fd19..f4a6ea9 100644
+--- a/ggml/src/ggml-cuda/mmq-config-ampere.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-ampere.cuh
+@@ -241,6 +241,23 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_IQ2_XXS, 256, 1, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_IQ2_XXS, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+ 
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  80, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_E8G2,    256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++
+     CASE(GGML_TYPE_IQ2_XS, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K, MMQ_ITER_K, true, true);
+     CASE(GGML_TYPE_IQ2_XS, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K, MMQ_ITER_K, true, true);
+     CASE(GGML_TYPE_IQ2_XS, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K, MMQ_ITER_K, true, true);
+diff --git a/ggml/src/ggml-cuda/mmq-config.cuh b/ggml/src/ggml-cuda/mmq-config.cuh
+index 994d637..bc575f5 100644
+--- a/ggml/src/ggml-cuda/mmq-config.cuh
++++ b/ggml/src/ggml-cuda/mmq-config.cuh
+@@ -385,6 +385,7 @@ extern DECL_MMQ_CASE(GGML_TYPE_Q6_K);
+ // -----------------------------------------
+ extern DECL_MMQ_CASE(GGML_TYPE_IQ1_S);
+ extern DECL_MMQ_CASE(GGML_TYPE_IQ2_XXS);
++extern DECL_MMQ_CASE(GGML_TYPE_E8G2);
+ extern DECL_MMQ_CASE(GGML_TYPE_IQ2_XS);
+ extern DECL_MMQ_CASE(GGML_TYPE_IQ2_S);
+ extern DECL_MMQ_CASE(GGML_TYPE_IQ3_XXS);
+diff --git a/ggml/src/ggml-cuda/mmq-load-tiles.cuh b/ggml/src/ggml-cuda/mmq-load-tiles.cuh
+index 8944438..2211466 100644
+--- a/ggml/src/ggml-cuda/mmq-load-tiles.cuh
++++ b/ggml/src/ggml-cuda/mmq-load-tiles.cuh
+@@ -4,6 +4,7 @@
+ 
+ #include "mmq-config.cuh"
+ #include "vecdotq.cuh"
++#include "../ggml-e8g2-cb.h"
+ 
+ // Fused gate/up/GLU: the weight tile alternates chunks of this many up and gate rows, so rows r and r + 8 of an MMA tile (same thread) pair up.
+ static constexpr int GGML_CUDA_MMQ_FUSION_ROWS = 8;
+@@ -1199,6 +1200,94 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
+     }
+ }
+ 
++// ---------------------------------------------------------------------------------------------
++
++// E8G2: 2 KB int8 abs-codebook (256 x 8, the table of the CPU SDOT/AVX2 path, value = int8 * ggml_e8g2_cb_i8_scale).
++// A row is read as 2 ints. Not __constant__: the lookups of a warp diverge.
++static __device__ const int8_t __align__(8) ggml_cuda_e8g2_cb_i8[256 * 8] = {
++#define _E8G2_I8_ROW(r) \
++    ggml_e8g2_cb_i8[r][0], ggml_e8g2_cb_i8[r][1], ggml_e8g2_cb_i8[r][2], ggml_e8g2_cb_i8[r][3], \
++    ggml_e8g2_cb_i8[r][4], ggml_e8g2_cb_i8[r][5], ggml_e8g2_cb_i8[r][6], ggml_e8g2_cb_i8[r][7]
++#define _E8G2_I8_16(b) \
++    _E8G2_I8_ROW((b)+0),  _E8G2_I8_ROW((b)+1),  _E8G2_I8_ROW((b)+2),  _E8G2_I8_ROW((b)+3), \
++    _E8G2_I8_ROW((b)+4),  _E8G2_I8_ROW((b)+5),  _E8G2_I8_ROW((b)+6),  _E8G2_I8_ROW((b)+7), \
++    _E8G2_I8_ROW((b)+8),  _E8G2_I8_ROW((b)+9),  _E8G2_I8_ROW((b)+10), _E8G2_I8_ROW((b)+11), \
++    _E8G2_I8_ROW((b)+12), _E8G2_I8_ROW((b)+13), _E8G2_I8_ROW((b)+14), _E8G2_I8_ROW((b)+15)
++    _E8G2_I8_16(0),
++    _E8G2_I8_16(16),
++    _E8G2_I8_16(32),
++    _E8G2_I8_16(48),
++    _E8G2_I8_16(64),
++    _E8G2_I8_16(80),
++    _E8G2_I8_16(96),
++    _E8G2_I8_16(112),
++    _E8G2_I8_16(128),
++    _E8G2_I8_16(144),
++    _E8G2_I8_16(160),
++    _E8G2_I8_16(176),
++    _E8G2_I8_16(192),
++    _E8G2_I8_16(208),
++    _E8G2_I8_16(224),
++    _E8G2_I8_16(240),
++#undef _E8G2_I8_16
++#undef _E8G2_I8_ROW
++};
++
++// E8G2 stores a row in the rotated basis (sign flips + FWHT-256 per 256 values): the tile holds the codes as they are,
++// 32 x (8 signs + codebook index) -> 256 int8 with one scale, and src1 is rotated instead (quantize_mmq_e8g2).
++// Tile layout of Q8_0 (64 ints + 8 scales per row), MMA data layout only.
++template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_e8g2(
++        const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
++    GGML_UNUSED(x_gate);
++
++#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++    constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, GGML_PREC_Q8) / warp_size;
++    constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, GGML_PREC_Q8);
++    constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, GGML_PREC_Q8);
++    int   * x_qs = (int   *)  x_tile;
++    float * x_df = (float *) (x_qs + MMQ_TILE_NE_K*2);
++
++    constexpr int codes_per_thread = 4; // 32 values, one scale entry of the tile
++    constexpr int threads_per_row  = (QK_E8G2 / 8) / codes_per_thread;
++    constexpr int nrows = warp_size / threads_per_row;
++    const int kqsx = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
++
++#pragma unroll
++    for (int i0 = 0; i0 < I; i0 += nwarps * nrows) {
++        int i = i0 + threadIdx.y*nrows + threadIdx.x/threads_per_row;
++
++        if (fallback) {
++            i = min(i, i_max);
++        }
++
++        const block_e8g2 * bxi = (const block_e8g2 *) x + kbx0 + i*stride;
++
++#pragma unroll
++        for (int l = 0; l < codes_per_thread; ++l) {
++            const uint32_t code  = bxi->qs[codes_per_thread*kqsx + l];
++            const uint2    cb    = *(const uint2 *) (ggml_cuda_e8g2_cb_i8 + 8*(code & 0xFFu));
++            const uint32_t signs = (code >> 8) * 0x01010101u; // bit j: value j is negative
++
++            const int signs0 = __vcmpne4(signs & 0x08040201, 0);
++            const int grid0  = __vsub4(cb.x ^ signs0, signs0);
++
++            const int signs1 = __vcmpne4(signs & 0x80402010, 0);
++            const int grid1  = __vsub4(cb.y ^ signs1, signs1);
++
++            x_qs[i*sram_stride + 8*kqsx + (2*l + 0)] = grid0;
++            x_qs[i*sram_stride + 8*kqsx + (2*l + 1)] = grid1;
++        }
++
++        // 1/16: normalization of the FWHT-256
++        x_df[i*sram_stride + kqsx] = __half2float(bxi->d) * (0.0625f * ggml_e8g2_cb_i8_scale);
++    }
++#else
++    GGML_UNUSED_VARS(x, x_tile, kbx0, i_max, stride);
++    NO_DEVICE_CODE;
++#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++}
++
+ template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq2_xs(
+         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
+     GGML_UNUSED(x_gate);
+diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
+index 9734b5b..949eef2 100644
+--- a/ggml/src/ggml-cuda/mmq.cu
++++ b/ggml/src/ggml-cuda/mmq.cu
+@@ -3,9 +3,12 @@
+ #include "mmq-config.cuh"
+ #include "quantize.cuh"
+ #include "mmid.cuh"
++#include "e8g2.cuh"
+ 
+ #include <climits>
+ #include <cstdint>
++#include <cstdlib>
++#include <cstring>
+ 
+ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
+     switch (args.type_x) {
+@@ -53,6 +56,9 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
+         case GGML_TYPE_IQ2_XXS:
+             mul_mat_q_case<GGML_TYPE_IQ2_XXS, GGML_PREC_Q8>(ctx, args, stream);
+             break;
++        case GGML_TYPE_E8G2:
++            mul_mat_q_case<GGML_TYPE_E8G2, GGML_PREC_Q8>(ctx, args, stream);
++            break;
+         case GGML_TYPE_IQ2_XS:
+             mul_mat_q_case<GGML_TYPE_IQ2_XS, GGML_PREC_Q8>(ctx, args, stream);
+             break;
+@@ -299,6 +305,9 @@ void ggml_cuda_mul_mat_q(
+                 quantize_mmq_fp4_cuda(src1->data, src1->type, nullptr, src1_q8_1.get(), src1_scale.ptr, src0->type, use_aligned_float8, ne10, s11, s12, s13, ne10_padded,
+                                         ne11, ne12, ne13, stream);
+ 
++            } else if (src0->type == GGML_TYPE_E8G2) {
++                quantize_mmq_e8g2_cuda(src1->data, src1->type, nullptr, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded,
++                                       ne11, ne12, ne13, stream);
+             } else {
+                 quantize_mmq_q8_1_cuda(src1->data, src1->type, nullptr, src1_q8_1.get(), src0->type, ne10, s11, s12, s13, ne10_padded,
+                                        ne11, ne12, ne13, stream);
+@@ -377,6 +386,14 @@ void ggml_cuda_mul_mat_q(
+                 quantize_mmq_fp4_cuda(src1->data, src1->type, ids_src1.get(), src1_q8_1.get(), src1_scale.ptr, src0->type, use_aligned_float8, ne10, s11, s12, s13,
+                                         ne10_padded, ne11_flat, ne12_flat, ne13_flat, stream);
+             }
++        } else if (src0->type == GGML_TYPE_E8G2) {
++            if (dedup_bcast) {
++                quantize_scatter_mmq_e8g2_cuda(src1->data, src1->type, ids_src1.get(), src1_q8_1.get(), ne10,
++                                        /*stride_token=*/s12, ne10_padded, ne12, ne11_flat, n_expert_used, stream);
++            } else {
++                quantize_mmq_e8g2_cuda(src1->data, src1->type, ids_src1.get(), src1_q8_1.get(), ne10, s11, s12, s13,
++                                       ne10_padded, ne11_flat, ne12_flat, ne13_flat, stream);
++            }
+         } else if (dedup_bcast) {
+             quantize_scatter_mmq_q8_1_cuda(src1->data, src1->type, ids_src1.get(), src1_q8_1.get(), src0->type, ne10,
+                                     /*stride_token=*/s12, ne10_padded, ne12, ne11_flat, n_expert_used, stream);
+@@ -409,9 +426,19 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
+     return false;
+ #endif // GGML_CUDA_FORCE_CUBLAS
+ 
++    // E8G2 only has an MMQ tile loader for the MMA data layout of NVIDIA Turing or newer.
++    // GGML_CUDA_E8G2_MMQ=0 keeps the previous path (dequantize to FP16 + cuBLAS, per expert for MUL_MAT_ID) as a control.
++    if (type == GGML_TYPE_E8G2) {
++        const char * env = getenv("GGML_CUDA_E8G2_MMQ");
++        if ((env != nullptr && strcmp(env, "0") == 0) || !turing_mma_available(cc)) {
++            return false;
++        }
++    }
++
+     bool mmq_supported;
+ 
+     switch (type) {
++        case GGML_TYPE_E8G2:
+         case GGML_TYPE_Q1_0:
+         case GGML_TYPE_Q2_0:
+         case GGML_TYPE_Q4_0:
+diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
+index 181fee8..0cd8ee0 100644
+--- a/ggml/src/ggml-cuda/mmq.cuh
++++ b/ggml/src/ggml-cuda/mmq.cuh
+@@ -377,6 +377,11 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
+                 -1,
+                 ggml_cuda_mmq_load_tiles_iq2_xxs<type, J, fallback>,
+                 ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4>);
++        case GGML_TYPE_E8G2:
++            return ggml_cuda_mmq_util_funcs(
++                -1,
++                ggml_cuda_mmq_load_tiles_e8g2<type, J, fallback>,
++                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4>);
+         case GGML_TYPE_IQ2_XS:
+             return ggml_cuda_mmq_util_funcs(
+                 -1,
+diff --git a/ggml/src/ggml-cuda/quantize-types.cuh b/ggml/src/ggml-cuda/quantize-types.cuh
+index f4a3bf1..8d645a5 100644
+--- a/ggml/src/ggml-cuda/quantize-types.cuh
++++ b/ggml/src/ggml-cuda/quantize-types.cuh
+@@ -132,6 +132,12 @@ struct ggml_cuda_type_traits<GGML_TYPE_IQ2_XXS> {
+     static constexpr int bs = sizeof(block_iq2_xxs);
+ };
+ 
++template<>
++struct ggml_cuda_type_traits<GGML_TYPE_E8G2> {
++    static constexpr int qk = QK_E8G2;
++    static constexpr int bs = sizeof(block_e8g2);
++};
++
+ template<>
+ struct ggml_cuda_type_traits<GGML_TYPE_IQ2_XS> {
+     static constexpr int qk = QK_K;
+diff --git a/ggml/src/ggml-cuda/template-instances/generate_cu_files.py b/ggml/src/ggml-cuda/template-instances/generate_cu_files.py
+index c7423a5..a5d450c 100755
+--- a/ggml/src/ggml-cuda/template-instances/generate_cu_files.py
++++ b/ggml/src/ggml-cuda/template-instances/generate_cu_files.py
+@@ -45,7 +45,8 @@ TYPES_MMQ = [
+     "GGML_TYPE_Q4_0", "GGML_TYPE_Q4_1", "GGML_TYPE_Q5_0", "GGML_TYPE_Q5_1", "GGML_TYPE_Q8_0",
+     "GGML_TYPE_Q2_K", "GGML_TYPE_Q3_K", "GGML_TYPE_Q4_K", "GGML_TYPE_Q5_K", "GGML_TYPE_Q6_K",
+     "GGML_TYPE_IQ2_XXS", "GGML_TYPE_IQ2_XS", "GGML_TYPE_IQ2_S", "GGML_TYPE_IQ3_XXS", "GGML_TYPE_IQ3_S",
+-    "GGML_TYPE_IQ1_S", "GGML_TYPE_IQ4_NL", "GGML_TYPE_IQ4_XS", "GGML_TYPE_MXFP4", "GGML_TYPE_NVFP4"
++    "GGML_TYPE_IQ1_S", "GGML_TYPE_IQ4_NL", "GGML_TYPE_IQ4_XS", "GGML_TYPE_MXFP4", "GGML_TYPE_NVFP4",
++    "GGML_TYPE_E8G2"
+ ]
+ 
+ SOURCE_MMQ = """// This file has been autogenerated by generate_cu_files.py, do not edit manually.
+diff --git a/ggml/src/ggml-cuda/template-instances/mmq-instance-e8g2.cu b/ggml/src/ggml-cuda/template-instances/mmq-instance-e8g2.cu
+new file mode 100644
+index 0000000..e0f550b
+--- /dev/null
++++ b/ggml/src/ggml-cuda/template-instances/mmq-instance-e8g2.cu
+@@ -0,0 +1,5 @@
++// This file has been autogenerated by generate_cu_files.py, do not edit manually.
++
++#include "../mmq.cuh"
++
++DECL_MMQ_CASE(GGML_TYPE_E8G2);
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 99a141f..82cdea7 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -1584,6 +1584,9 @@ struct test_case {
+             }
+ 
+             double err = ud->tc->err(f1.data(), f2.data(), f1.size());
++            if (std::getenv("TEST_PRINT_ERR") != nullptr) {
++                printf("[%s] err = %.3e (max %.3e) ", ggml_op_desc(t1), err, ud->tc->max_err(ud->backend1));
++            }
+             if (err > ud->tc->max_err(ud->backend1)) {
+                 printf("[%s] ERR = %.9f > %.9f ", ggml_op_desc(t1), err, ud->tc->max_err(ud->backend1));
+                 //for (int i = 0; i < (int) f1.size(); i++) {
+@@ -14975,6 +14978,25 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+         test_cases.emplace_back(new test_mul_mat(type_a,    GGML_TYPE_F32, 16,  8, 16*256, { 1,  1}, {1, 1}));
+     }
+ 
++    // E8G2 above 8 columns (batched): dense MUL_MAT and MUL_MAT_ID in the shapes of the routed experts of
++    // Kimi-K3.1-Pro (gate/up: k 3584 -> m 3072, activations broadcast across the slots; down: k 3072 -> m 3584),
++    // a row count that is not a multiple of 128, skipped slots (id -1) with a misaligned ids view, and repeats.
++    for (int64_t n : {9, 33, 128, 513}) {
++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_E8G2, GGML_TYPE_F32, 3072, n, 3584, {1, 1}, {1, 1}));
++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_E8G2, GGML_TYPE_F32, 1000, n, 512, {1, 1}, {1, 1}));
++        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 16, 4, true,  3072, n, 3584));
++        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 16, 4, false, 3584, n, 3072));
++        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 16, 4, false, 250, n, 512, 0, true, true));
++    }
++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_E8G2, GGML_TYPE_F32, 64, 33, 256, {3, 2}, {2, 1}));
++    // BF16 activations
++    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_E8G2, GGML_TYPE_BF16, 3072, 33, 3584, {1, 1}, {1, 1}));
++    test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_BF16, 16, 4, true,  3072, 33, 3584));
++    test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_BF16, 16, 4, false, 3584, 33, 3072));
++    // every expert used by every token (one column tile per expert), and far more experts than tokens
++    test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 8, 8, true, 256, 200, 768));
++    test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 300, 4, true, 128, 17, 256));
++
+     // Multi-column MMVQ coverage for the Q4_K and IQ4 weight-reuse paths and a Q5_K control.
+     for (ggml_type type_a : { GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_XS }) {
+         for (int n = 1; n <= 8; ++n) {
+@@ -17809,6 +17831,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+         }
+     }
+ 
++    // E8G2 routed experts of Kimi-K3.1-Pro, scaled down: 128 experts, top-16, n tokens -> n/8 tokens per expert on average
++    // (the model: 896 experts, top-16, 73 tokens per expert at 4,096 tokens)
++    for (int bs : {64, 256, 584, 1168}) {
++        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 128, 16, true,  3072, bs, 3584));
++        test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_E8G2, GGML_TYPE_F32, 128, 16, false, 3584, bs, 3072));
++    }
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_F8_E4M3, GGML_TYPE_BF16, 128, 8, false, 768, 64, 2048));
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_F8_E4M3, GGML_TYPE_F32, 128, 8, false, 768, 64, 2048));
+     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_F8_E4M3, GGML_TYPE_F32, 128, 8, false, 768, 512, 2048));
+diff --git a/tests/test-e8g2-mmq-exact.cpp b/tests/test-e8g2-mmq-exact.cpp
+new file mode 100644
+index 0000000..8f842f8
+--- /dev/null
++++ b/tests/test-e8g2-mmq-exact.cpp
+@@ -0,0 +1,190 @@
++// test-e8g2-mmq-exact.cpp -- E8G2 batched MUL_MAT / MUL_MAT_ID on CUDA against an EXACT reference.
++//
++// The reference does not use any backend kernel: the E8G2 weights are dequantized with the scalar reference of the
++// format (ggml_get_type_traits(GGML_TYPE_E8G2)->to_float, FP32 codebook) and multiplied on the host in double.
++// Three computations are compared with it on the same inputs:
++//   CPU        the CPU backend (int8 codebook x int8 rotated activations, one scale per 256 values)
++//   CUDA old   GGML_CUDA_E8G2_MMQ=0: dequantize to FP16 + cuBLAS (per expert for MUL_MAT_ID)
++//   CUDA new   E8G2 in MMQ (int8 codebook x int8 rotated activations, one scale per 32 values, int8 MMA, FP32 sums)
++// and CUDA new with CUDA old directly. NMSE = sum((a - b)^2) / sum(b^2).
++//
++// PASS: every CUDA-new NMSE against the exact reference is <= LIMIT (argv[1], default 5e-4, the bar of
++// test-backend-ops for MUL_MAT and MUL_MAT_ID against the CPU backend), and CUDA new is not identical to CUDA old
++// (identical means that MMQ was not used, so nothing was tested). Exit code 1 otherwise.
++//
++// Build (in the fork tree, after its normal CUDA build; not registered in tests/CMakeLists.txt):
++//   g++ -O2 -std=c++17 -I ggml/include tests/test-e8g2-mmq-exact.cpp -o build/bin/test-e8g2-mmq-exact \
++//       -L build/bin -lggml -lggml-base -lggml-cpu -lpthread -Wl,-rpath,$PWD/build/bin
++//
++// Shapes: the routed experts of Kimi-K3.1-Pro (gate/up 3584 -> 3072, down 3072 -> 3584), 64 tokens dense, and
++// MUL_MAT_ID with 8 experts, 4 used, 160 tokens (activations broadcast across slots for gate/up, per slot for down).
++// 160 because MUL_MAT_ID with at most 128 tokens takes ggml_cuda_mul_mat_vec_e8g2 and never reaches MMQ.
++
++#include "ggml.h"
++#include "ggml-backend.h"
++#include "ggml-cpp.h"
++#include "ggml-cpu.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <string>
++#include <thread>
++#include <vector>
++
++static double nmse(const std::vector<float> & a, const std::vector<double> & b) {
++    double num = 0.0, den = 0.0;
++    for (size_t i = 0; i < a.size(); ++i) {
++        num += (a[i] - b[i])*(a[i] - b[i]);
++        den += b[i]*b[i];
++    }
++    return num/den;
++}
++
++static double nmse(const std::vector<float> & a, const std::vector<float> & b) {
++    return nmse(a, std::vector<double>(b.begin(), b.end()));
++}
++
++struct problem {
++    bool    is_id;
++    bool    bcast;  // MUL_MAT_ID: one activation row per token, shared by its slots
++    int64_t m, k, n, n_mats, n_used;
++
++    std::vector<uint8_t> w_q;   // E8G2 [k, m, n_mats]
++    std::vector<float>   w_f;   // dequantized by the scalar reference
++    std::vector<float>   x;     // dense [k, n]; id [k, bcast ? 1 : n_used, n]
++    std::vector<int32_t> ids;   // [n_used, n]
++    std::vector<double>  exact; // dense [m, n]; id [m, n_used, n]
++};
++
++static void build(problem & p, std::mt19937 & rng) {
++    std::normal_distribution<float> dist(0.0f, 1.0f);
++    const int64_t n_w = p.k*p.m*p.n_mats;
++    std::vector<float> w(n_w);
++    for (float & v : w) { v = 0.05f*dist(rng); }
++
++    p.w_q.resize(ggml_row_size(GGML_TYPE_E8G2, p.k)*p.m*p.n_mats);
++    ggml_quantize_init(GGML_TYPE_E8G2);
++    {
++        // rows are independent: quantize the experts in parallel
++        std::vector<std::thread> th;
++        const size_t rs = ggml_row_size(GGML_TYPE_E8G2, p.k);
++        const int nt = 32;
++        const int64_t rows = p.m*p.n_mats;
++        for (int t = 0; t < nt; ++t) {
++            th.emplace_back([&, t] {
++                const int64_t r0 = rows*t/nt, r1 = rows*(t + 1)/nt;
++                if (r1 > r0) {
++                    ggml_quantize_chunk(GGML_TYPE_E8G2, w.data() + r0*p.k, p.w_q.data() + r0*rs, 0, r1 - r0, p.k, nullptr);
++                }
++            });
++        }
++        for (auto & t : th) { t.join(); }
++    }
++    p.w_f.resize(n_w);
++    ggml_get_type_traits(GGML_TYPE_E8G2)->to_float(p.w_q.data(), p.w_f.data(), n_w);
++
++    const int64_t x_rows = p.is_id ? (p.bcast ? 1 : p.n_used)*p.n : p.n;
++    p.x.resize(p.k*x_rows);
++    for (float & v : p.x) { v = dist(rng); }
++
++    if (p.is_id) {
++        p.ids.resize(p.n_used*p.n);
++        std::vector<int32_t> perm(p.n_mats);
++        for (int64_t t = 0; t < p.n; ++t) {
++            for (int64_t e = 0; e < p.n_mats; ++e) { perm[e] = e; }
++            std::shuffle(perm.begin(), perm.end(), rng);
++            for (int64_t s = 0; s < p.n_used; ++s) { p.ids[t*p.n_used + s] = perm[s]; }
++        }
++    }
++
++    const int64_t n_out = p.is_id ? p.n_used*p.n : p.n;
++    p.exact.assign(p.m*n_out, 0.0);
++    std::vector<std::thread> th;
++    const int nt = 32;
++    for (int t = 0; t < nt; ++t) {
++        th.emplace_back([&, t] {
++            for (int64_t o = n_out*t/nt; o < n_out*(t + 1)/nt; ++o) {
++                const int64_t tok = p.is_id ? o / p.n_used : o;
++                const int64_t slot = p.is_id ? o % p.n_used : 0;
++                const int64_t e = p.is_id ? p.ids[tok*p.n_used + slot] : 0;
++                const float * xr = p.x.data() + p.k*(p.is_id ? (p.bcast ? tok : tok*p.n_used + slot) : o);
++                for (int64_t i = 0; i < p.m; ++i) {
++                    const float * wr = p.w_f.data() + p.k*(i + p.m*e);
++                    double s = 0.0;
++                    for (int64_t j = 0; j < p.k; ++j) { s += (double) wr[j] * (double) xr[j]; }
++                    p.exact[o*p.m + i] = s;
++                }
++            }
++        });
++    }
++    for (auto & t : th) { t.join(); }
++}
++
++static std::vector<float> run(const problem & p, ggml_backend_t backend) {
++    ggml_init_params ip = { ggml_tensor_overhead()*16 + ggml_graph_overhead(), nullptr, true };
++    ggml_context_ptr ctx(ggml_init(ip));
++    ggml_tensor * w = p.is_id ? ggml_new_tensor_3d(ctx.get(), GGML_TYPE_E8G2, p.k, p.m, p.n_mats)
++                              : ggml_new_tensor_2d(ctx.get(), GGML_TYPE_E8G2, p.k, p.m);
++    ggml_tensor * x; ggml_tensor * ids = nullptr; ggml_tensor * out;
++    if (p.is_id) {
++        x   = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, p.k, p.bcast ? 1 : p.n_used, p.n);
++        ids = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, p.n_used, p.n);
++        out = ggml_mul_mat_id(ctx.get(), w, x, ids);
++    } else {
++        x   = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, p.k, p.n);
++        out = ggml_mul_mat(ctx.get(), w, x);
++    }
++    ggml_cgraph * gf = ggml_new_graph(ctx.get());
++    ggml_build_forward_expand(gf, out);
++    ggml_backend_buffer_ptr buf(ggml_backend_alloc_ctx_tensors(ctx.get(), backend));
++    if (!buf) { fprintf(stderr, "alloc failed\n"); exit(2); }
++    ggml_backend_tensor_set(w, p.w_q.data(), 0, p.w_q.size());
++    ggml_backend_tensor_set(x, p.x.data(), 0, p.x.size()*sizeof(float));
++    if (ids) { ggml_backend_tensor_set(ids, p.ids.data(), 0, p.ids.size()*sizeof(int32_t)); }
++    if (ggml_backend_graph_compute(backend, gf) != GGML_STATUS_SUCCESS) { fprintf(stderr, "compute failed\n"); exit(2); }
++    std::vector<float> res(ggml_nelements(out));
++    ggml_backend_tensor_get(out, res.data(), 0, ggml_nbytes(out));
++    return res;
++}
++
++int main(int argc, char ** argv) {
++    const double limit = argc > 1 ? atof(argv[1]) : 5e-4;
++    ggml_backend_load_all();
++    ggml_backend_t cuda = ggml_backend_init_by_name("CUDA0", nullptr);
++    ggml_backend_t cpu  = ggml_backend_init_by_name("CPU", nullptr);
++    if (!cuda || !cpu) { fprintf(stderr, "FATAL: need the CUDA0 and CPU backends\n"); return 2; }
++    ggml_backend_cpu_set_n_threads(cpu, 32);
++
++    std::mt19937 rng(20261220);
++    std::vector<std::pair<std::string, problem>> problems;
++    problems.push_back({"MUL_MAT     gate/up 3584->3072, 64 columns      ", {false, false, 3072, 3584, 64, 1, 1}});
++    problems.push_back({"MUL_MAT     down    3072->3584, 64 columns      ", {false, false, 3584, 3072, 64, 1, 1}});
++    problems.push_back({"MUL_MAT_ID  gate/up 3584->3072, 8 exp, 4 used, 160", {true, true,  3072, 3584, 160, 8, 4}});
++    problems.push_back({"MUL_MAT_ID  down    3072->3584, 8 exp, 4 used, 160", {true, false, 3584, 3072, 160, 8, 4}});
++
++    bool ok = true;
++    printf("NMSE against the exact reference (scalar dequantize + double matmul); limit for CUDA new: %.1e\n", limit);
++    printf("%-50s %10s %10s %10s %14s\n", "case", "CPU", "CUDA old", "CUDA new", "new vs old");
++    for (auto & [name, p] : problems) {
++        build(p, rng);
++        const std::vector<float> r_cpu = run(p, cpu);
++        setenv("GGML_CUDA_E8G2_MMQ", "0", 1);
++        const std::vector<float> r_old = run(p, cuda);
++        setenv("GGML_CUDA_E8G2_MMQ", "1", 1);
++        const std::vector<float> r_new = run(p, cuda);
++        const double e_cpu = nmse(r_cpu, p.exact), e_old = nmse(r_old, p.exact), e_new = nmse(r_new, p.exact);
++        const bool used = r_new != r_old;
++        const bool good = used && std::isfinite(e_new) && e_new <= limit;
++        printf("%-50s %10.3e %10.3e %10.3e %14.3e %s\n", name.c_str(), e_cpu, e_old, e_new, nmse(r_new, r_old),
++            good ? "OK" : used ? "FAIL" : "FAIL (MMQ was not used)");
++        ok = ok && good;
++    }
++    ggml_backend_free(cuda);
++    ggml_backend_free(cpu);
++    printf("%s\n", ok ? "PASS" : "FAIL");
++    return ok ? 0 : 1;
++}
