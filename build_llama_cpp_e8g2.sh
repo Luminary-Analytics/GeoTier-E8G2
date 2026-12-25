@@ -102,7 +102,8 @@ for s in \
   apply_geotier_v13_1_mmq.py apply_geotier_v13_2_prerot.py \
   apply_geotier_v13_2_dspark_cump.py \
   apply_matryoshka_e8_runtime_v13_1.py \
-  apply_geotier_sticky_router.py; do
+  apply_geotier_sticky_router.py \
+  apply_e8m_cliffs_cuda_v13_3.py; do
   if [[ -f "${RUNTIME_DIR}/${s}" ]]; then
     python3 "${RUNTIME_DIR}/${s}" "${OUT_DIR}"
   fi
