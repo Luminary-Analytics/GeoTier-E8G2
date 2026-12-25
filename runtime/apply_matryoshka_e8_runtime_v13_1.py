@@ -85,7 +85,12 @@ MATRYOSHKA_DELTA_STORE_IMPL = r"""
 #include <atomic>
 #include <deque>
 #include <filesystem>
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__) || defined(__APPLE__)
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -153,6 +158,10 @@ struct matryoshka_delta_store {
     struct delta_file {
         std::string path;
         int         fd        = -1;
+#if defined(_WIN32)
+        HANDLE      hfile     = INVALID_HANDLE_VALUE;
+        HANDLE      hmap      = nullptr;
+#endif
         size_t      file_size = 0;
         size_t      align     = 4096;
         uint8_t *   mmap_base = nullptr;
@@ -298,6 +307,34 @@ struct matryoshka_delta_store {
                     fcntl(df.fd, F_NOCACHE, 1);
                 }
             }
+#elif defined(_WIN32)
+            df.use_mmap = (io_mode == "mmap");
+            DWORD flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS;
+            if (!df.use_mmap) {
+                flags |= FILE_FLAG_NO_BUFFERING;
+            }
+            df.hfile = CreateFileA(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, flags, nullptr);
+            if (df.hfile == INVALID_HANDLE_VALUE && !df.use_mmap) {
+                df.hfile = CreateFileA(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
+            }
+            if (df.hfile != INVALID_HANDLE_VALUE) {
+                df.fd = 1; // sentinel: valid Win32 handle
+                if (df.use_mmap) {
+                    df.hmap = CreateFileMappingA(df.hfile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+                    if (df.hmap) {
+                        void * mp = MapViewOfFile(df.hmap, FILE_MAP_READ, 0, 0, 0);
+                        if (mp) {
+                            df.mmap_base = (uint8_t *) mp;
+                        } else {
+                            CloseHandle(df.hmap);
+                            df.hmap = nullptr;
+                            df.use_mmap = false;
+                        }
+                    } else {
+                        df.use_mmap = false;
+                    }
+                }
+            }
 #else
             df.fd = -1;
 #endif
@@ -396,6 +433,34 @@ struct matryoshka_delta_store {
         }
         memcpy(dst, (uint8_t *) raw + skew, len);
         free(raw);
+        return true;
+#elif defined(_WIN32)
+        // Win32 thread-safe positioned ReadFile via OVERLAPPED (supports FILE_FLAG_NO_BUFFERING 4096-byte aligned NVMe I/O!)
+        const size_t al    = df.align;
+        const size_t start = off & ~(al - 1);
+        const size_t skew  = off - start;
+        const size_t nread = ((skew + len) + al - 1) & ~(al - 1);
+        void * raw = _aligned_malloc(nread, al);
+        if (!raw) {
+            return false;
+        }
+        const size_t avail = df.file_size > start ? std::min(nread, df.file_size - start) : 0;
+        size_t done = 0;
+        while (done < avail) {
+            const uint64_t pos = (uint64_t) (start + done);
+            OVERLAPPED ov = {};
+            ov.Offset     = (DWORD) (pos & 0xFFFFFFFFULL);
+            ov.OffsetHigh = (DWORD) (pos >> 32);
+            DWORD chunk = (DWORD) std::min<size_t>(avail - done, 64 * 1024 * 1024);
+            DWORD got   = 0;
+            if (!ReadFile(df.hfile, (uint8_t *) raw + done, chunk, &got, &ov) || got == 0) {
+                _aligned_free(raw);
+                return false;
+            }
+            done += (size_t) got;
+        }
+        memcpy(dst, (uint8_t *) raw + skew, len);
+        _aligned_free(raw);
         return true;
 #else
         GGML_UNUSED(off); GGML_UNUSED(len);
@@ -499,7 +564,11 @@ struct matryoshka_delta_store {
                            (h + m) > 0 ? 100.0 * (double) h / (double) (h + m) : 0.0, h, h + m);
         }
         for (auto & df : dfiles) {
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(_WIN32)
+            if (df.mmap_base) { UnmapViewOfFile(df.mmap_base); }
+            if (df.hmap) { CloseHandle(df.hmap); }
+            if (df.hfile != INVALID_HANDLE_VALUE) { CloseHandle(df.hfile); }
+#elif defined(__linux__) || defined(__APPLE__)
             if (df.mmap_base) { munmap(df.mmap_base, df.file_size); }
             if (df.fd >= 0) { close(df.fd); }
 #endif

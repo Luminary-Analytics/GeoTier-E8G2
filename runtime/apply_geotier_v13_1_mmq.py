@@ -421,6 +421,31 @@ struct ggml_cuda_type_traits<GGML_TYPE_E8RM13> {
         )
         print(f"[ok]   wrote {inst_rm13}")
 
+    replace_once(
+        repo / "ggml/src/ggml-cuda/fusion.cu",
+        old="""    // The batch size checks are done here, not in ggml_cuda_mul_mat_q_fusion_matches.
+    const ggml_tensor * x_up = up->src[0];""",
+        new="""    // The batch size checks are done here, not in ggml_cuda_mul_mat_q_fusion_matches.
+    const ggml_tensor * x_up = up->src[0];
+    if (x_up->type == GGML_TYPE_E8G2 || x_up->type == GGML_TYPE_E8RM13) {
+        return false; // E8G2/E8RM13 MMQ tile loaders do not load x_gate (GGML_UNUSED(x_gate)); run unfused MMQ.
+    }""",
+        guard="x_up->type == GGML_TYPE_E8G2 || x_up->type == GGML_TYPE_E8RM13",
+    )
+
+    replace_once(
+        repo / "ggml/src/ggml-cuda/e8rm13.cu",
+        old="""    if (up->op == GGML_OP_MUL_MAT_ID) {
+        return up->ne[2] <= 128;
+    }
+    return src1->ne[1] <= 8;""",
+        new="""    if (up->op == GGML_OP_MUL_MAT_ID) {
+        return up->ne[2] <= 8;
+    }
+    return src1->ne[1] <= 8;""",
+        guard="if (up->op == GGML_OP_MUL_MAT_ID) {\n        return up->ne[2] <= 8;\n    }\n    return src1->ne[1] <= 8;",
+    )
+
     # 4. Lower ggml-cuda/mm.cu MUL_MAT_ID threshold <= 128 -> <= 8 (independently tunable for E8G2 & E8RM13!)
     print("[4/6] Lowering ggml-cuda/mm.cu E8G2 & E8RM13 MUL_MAT_ID threshold <= 128 -> <= 8 (runtime-tunable)...")
     mm_cu = repo / "ggml/src/ggml-cuda/mm.cu"

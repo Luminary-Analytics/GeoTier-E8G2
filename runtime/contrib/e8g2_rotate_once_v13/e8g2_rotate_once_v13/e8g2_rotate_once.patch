@@ -1,0 +1,459 @@
+diff -ruN a/ggml/src/ggml-cuda/e8g2.cu b/ggml/src/ggml-cuda/e8g2.cu
+--- a/ggml/src/ggml-cuda/e8g2.cu	2026-12-24 10:38:50.731242733 -0600
++++ b/ggml/src/ggml-cuda/e8g2.cu	2026-12-24 10:38:50.731899115 -0600
+@@ -415,6 +415,213 @@
+     }
+ }
+ 
++// Rotate the columns of src1 once (sign flips + FWHT-256) instead of once per pair of rows of src0. Batched MUL_MAT_ID: ncols = ne11.
++template <typename src1_t>
++static __global__ void rotate_src1_e8g2_kernel(
++        const char * __restrict__ src1, float * __restrict__ xr, const int64_t ne00, const int64_t ncols,
++        const int64_t ne12, const size_t nb11, const size_t nb12, const size_t nb13) {
++    const int     lane = threadIdx.x & 31;
++    const int64_t i0   = ((int64_t) blockDim.x * blockIdx.x + threadIdx.x) * 8;
++    if (i0 >= ne00) { // ne00 is a multiple of 256: a warp is either entirely inside or entirely outside
++        return;
++    }
++    const int64_t c   = blockIdx.y;
++    const int64_t im  = blockIdx.z;
++    const src1_t * x  = (const src1_t *) (src1 + c * nb11 + (im % ne12) * nb12 + (im / ne12) * nb13) + i0;
++    const uint8_t rht = d_e8g2_rht_bits[lane];
++    float v[8];
++    #pragma unroll
++    for (int j = 0; j < 8; ++j) {
++        const float val = ggml_cuda_cast<float>(x[j]);
++        v[j] = (rht & (1u << j)) ? -val : val;
++    }
++    e8g2_warp_fwht256(v, lane);
++    float4 * out = (float4 *) (xr + (im * ncols + c) * ne00 + i0);
++    out[0] = make_float4(v[0], v[1], v[2], v[3]);
++    out[1] = make_float4(v[4], v[5], v[6], v[7]);
++}
++
++static __device__ __forceinline__ float e8g2_glu(const ggml_glu_op op, const float g, const float u, const float limit, const float alpha) {
++    switch (op) {
++        case GGML_GLU_OP_SWIGLU:       return u * ggml_cuda_op_silu_single(g);
++        case GGML_GLU_OP_GEGLU:        return u * ggml_cuda_op_gelu_single(g);
++        case GGML_GLU_OP_SWIGLU_OAI:   return ggml_cuda_op_swiglu_oai_single(g, u);
++        case GGML_GLU_OP_SWIGLU_CLAMP: return ggml_cuda_op_swiglu_clamp_single(g, u, limit);
++        case GGML_GLU_OP_SITU:         return ggml_cuda_op_situ_single(g, u, alpha, limit);
++        default:                       return u * g;
++    }
++}
++
++// mul_mat_vec_e8g2_kernel with src1 already rotated: the same operations per row in the same order, so the same bits.
++// src1_rot holds ne11*ne12*ne13 rows of ne00 values.
++template <typename dst_t, int NCOLS, bool HAS_IDS, bool HAS_GATE>
++static __global__ void mul_mat_vec_e8g2_rotated_kernel(
++        const char * __restrict__ src0, const char * __restrict__ src0_gate, const float * __restrict__ src1_rot,
++        const int32_t * __restrict__ ids, char * __restrict__ dst,
++        const int64_t ne00, const int64_t ne01, const size_t nb01, const size_t nb02, const size_t nb03,
++        const int64_t ne11, const int64_t ne12, const size_t nb1, const size_t nb2, const size_t nb3,
++        const int64_t r2, const int64_t r3, const int64_t ids_nb0, const int64_t ids_nb1,
++        const ggml_glu_op glu_op, const float glu_limit, const float glu_alpha) {
++    constexpr int NR0  = HAS_GATE ? 2 : 4;
++    constexpr int NSRC = HAS_GATE ? 2 : 1; // up, gate
++
++    const int     lane      = threadIdx.x & 31;
++    const int64_t first_row = ((int64_t) blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * NR0;
++
++    size_t        src0_offset;
++    const float * xr_base;
++    char        * dst_base;
++    if constexpr (HAS_IDS) {
++        static_assert(NCOLS == 1, "one column per slot");
++        const int64_t i_slot = blockIdx.y;
++        const int64_t i_tok  = blockIdx.z;
++        const int32_t expert = *(const int32_t *) ((const char *) ids + i_slot * ids_nb0 + i_tok * ids_nb1);
++        dst_base = dst + i_slot * nb1 + i_tok * nb2;
++        if (expert < 0) {
++            if (lane < NR0 && first_row + lane < ne01) {
++                ((dst_t *) dst_base)[first_row + lane] = e8g2_cast_out<dst_t>(0.0f);
++            }
++            return;
++        }
++        src0_offset = (size_t) expert * nb02;
++        xr_base     = src1_rot + (i_tok * ne11 + i_slot % ne11) * ne00;
++    } else {
++        const int64_t im  = blockIdx.z;
++        const int64_t i12 = im % ne12;
++        const int64_t i13 = im / ne12;
++        src0_offset = (i12 / r2) * nb02 + (i13 / r3) * nb03;
++        xr_base     = src1_rot + im * NCOLS * ne00;
++        dst_base    = dst + i12 * nb2 + i13 * nb3;
++    }
++
++    __shared__ uint16_t s_cb[256 * 8];
++    for (int i = threadIdx.x; i < 256; i += blockDim.x) {
++        ((uint4 *) s_cb)[i] = ((const uint4 *) d_e8g2_cb_f16)[i];
++    }
++    __syncthreads();
++    if (first_row >= ne01) {
++        return;
++    }
++
++    const char * w_base[NSRC];
++    w_base[0] = src0 + src0_offset;
++    if constexpr (HAS_GATE) {
++        w_base[1] = src0_gate + src0_offset;
++    }
++
++    float sum[NSRC][NCOLS][NR0] = {};
++    for (int64_t ib = 0; ib < ne00 / QK_E8G2; ++ib) {
++        float w[NSRC][NR0][8];
++        float d[NSRC][NR0];
++        #pragma unroll
++        for (int s = 0; s < NSRC; ++s) {
++            #pragma unroll
++            for (int r = 0; r < NR0; ++r) {
++                const int64_t rr = first_row + r < ne01 ? first_row + r : ne01 - 1;
++                const block_e8g2 * xb = (const block_e8g2 *) (w_base[s] + (size_t) rr * nb01) + ib;
++                const uint32_t code = xb->qs[lane];
++                const uint32_t sgn  = code >> 8;
++                d[s][r] = __half2float(xb->d) * 0.0625f;
++                const uint4 cw = *(const uint4 *) (s_cb + (code & 0xFFu) * 8);
++                const uint32_t words[4] = { cw.x, cw.y, cw.z, cw.w };
++                #pragma unroll
++                for (int p = 0; p < 4; ++p) {
++                    const uint32_t m  = (((sgn >> (2 * p)) & 1u) << 15) | (((sgn >> (2 * p + 1)) & 1u) << 31);
++                    const uint32_t xw = words[p] ^ m;
++                    const float2 f2 = __half22float2(*reinterpret_cast<const half2 *>(&xw));
++                    w[s][r][2 * p + 0] = f2.x;
++                    w[s][r][2 * p + 1] = f2.y;
++                }
++            }
++        }
++        #pragma unroll
++        for (int c = 0; c < NCOLS; ++c) {
++            const float4 * xp = (const float4 *) (xr_base + c * ne00 + ib * QK_E8G2 + lane * 8);
++            const float4 a = xp[0];
++            const float4 b = xp[1];
++            const float x[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
++            #pragma unroll
++            for (int s = 0; s < NSRC; ++s) {
++                #pragma unroll
++                for (int r = 0; r < NR0; ++r) {
++                    float acc = 0.0f;
++                    #pragma unroll
++                    for (int j = 0; j < 8; ++j) {
++                        acc = fmaf(w[s][r][j], x[j], acc);
++                    }
++                    sum[s][c][r] = fmaf(d[s][r], acc, sum[s][c][r]);
++                }
++            }
++        }
++    }
++    #pragma unroll
++    for (int c = 0; c < NCOLS; ++c) {
++        dst_t * out = (dst_t *) (dst_base + (size_t) c * nb1);
++        #pragma unroll
++        for (int r = 0; r < NR0; ++r) {
++            float tot[NSRC];
++            #pragma unroll
++            for (int s = 0; s < NSRC; ++s) {
++                tot[s] = sum[s][c][r];
++                #pragma unroll
++                for (int mask = 16; mask >= 1; mask >>= 1) {
++                    tot[s] += __shfl_xor_sync(0xFFFFFFFFu, tot[s], mask);
++                }
++            }
++            if (lane == 0 && first_row + r < ne01) {
++                if constexpr (HAS_GATE) {
++                    out[first_row + r] = e8g2_cast_out<dst_t>(e8g2_glu(glu_op, tot[1], tot[0], glu_limit, glu_alpha));
++                } else {
++                    out[first_row + r] = e8g2_cast_out<dst_t>(tot[0]);
++                }
++            }
++        }
++    }
++}
++
++template <typename src1_t, typename dst_t, bool HAS_GATE>
++static void launch_mul_mat_vec_e8g2_rotated(
++        ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src0_gate,
++        const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
++        const ggml_glu_op glu_op, const float glu_limit, const float glu_alpha) {
++    cudaStream_t stream = ctx.stream();
++    const int64_t ne00  = src0->ne[0];
++    const int64_t ne01  = src0->ne[1];
++    const int64_t ncols = src1->ne[1];
++    const int64_t nmat  = src1->ne[2] * src1->ne[3];
++    ggml_cuda_pool_alloc<float> xr(ctx.pool(), ne00 * ncols * nmat);
++    constexpr int NT = 128;
++    rotate_src1_e8g2_kernel<src1_t><<<dim3((unsigned) ((ne00 / 8 + NT - 1) / NT), (unsigned) ncols, (unsigned) nmat), NT, 0, stream>>>(
++        (const char *) src1->data, xr.get(), ne00, ncols, src1->ne[2], src1->nb[1], src1->nb[2], src1->nb[3]);
++
++    constexpr int rows_per_block = NT / 32 * (HAS_GATE ? 2 : 4);
++    const unsigned grid_x = (unsigned) ((ne01 + rows_per_block - 1) / rows_per_block);
++    const char * gate = HAS_GATE ? (const char *) src0_gate->data : nullptr;
++    if (ids != nullptr) {
++        mul_mat_vec_e8g2_rotated_kernel<dst_t, 1, true, HAS_GATE><<<dim3(grid_x, (unsigned) dst->ne[1], (unsigned) dst->ne[2]), NT, 0, stream>>>(
++            (const char *) src0->data, gate, xr.get(), (const int32_t *) ids->data, (char *) dst->data,
++            ne00, ne01, src0->nb[1], src0->nb[2], src0->nb[3], ncols, src1->ne[2], dst->nb[1], dst->nb[2], dst->nb[3],
++            1, 1, ids->nb[0], ids->nb[1], glu_op, glu_limit, glu_alpha);
++        return;
++    }
++#define LAUNCH_ROTATED(N) case N: mul_mat_vec_e8g2_rotated_kernel<dst_t, N, false, HAS_GATE><<<dim3(grid_x, 1, (unsigned) nmat), NT, 0, stream>>>( \
++        (const char *) src0->data, gate, xr.get(), nullptr, (char *) dst->data, \
++        ne00, ne01, src0->nb[1], src0->nb[2], src0->nb[3], ncols, src1->ne[2], dst->nb[1], dst->nb[2], dst->nb[3], \
++        src1->ne[2] / src0->ne[2], src1->ne[3] / src0->ne[3], 0, 0, glu_op, glu_limit, glu_alpha); break
++    switch (ncols) {
++        LAUNCH_ROTATED(1); LAUNCH_ROTATED(2); LAUNCH_ROTATED(3); LAUNCH_ROTATED(4);
++        LAUNCH_ROTATED(5); LAUNCH_ROTATED(6); LAUNCH_ROTATED(7); LAUNCH_ROTATED(8);
++        default: GGML_ABORT("e8g2 mmvq ncols out of range");
++    }
++#undef LAUNCH_ROTATED
++}
++
++// GGML_CUDA_E8G2_ROTATE_ONCE=0 keeps the rotation inside the row loop (same results, for comparison)
++static bool e8g2_rotate_once() {
++    static const bool on = [] { const char * v = getenv("GGML_CUDA_E8G2_ROTATE_ONCE"); return !v || atoi(v) != 0; }();
++    return on;
++}
++
+ bool ggml_cuda_should_fuse_mul_mat_vec_e8g2(const ggml_tensor * up, const ggml_tensor * gate) {
+     if (!up || !gate) {
+         return false;
+@@ -507,6 +714,20 @@
+ 
+     auto dispatch = [&](auto tag) {
+         constexpr bool HG = decltype(tag)::value;
++        if (e8g2_rotate_once()) {
++            if (src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32) {
++                launch_mul_mat_vec_e8g2_rotated<float, float, HG>(ctx, src0, src0_gate, src1, ids, dst, glu_op, glu_limit, glu_alpha);
++            } else if (src1->type == GGML_TYPE_BF16 && dst->type == GGML_TYPE_BF16) {
++                launch_mul_mat_vec_e8g2_rotated<nv_bfloat16, nv_bfloat16, HG>(ctx, src0, src0_gate, src1, ids, dst, glu_op, glu_limit, glu_alpha);
++            } else if (src1->type == GGML_TYPE_BF16 && dst->type == GGML_TYPE_F32) {
++                launch_mul_mat_vec_e8g2_rotated<nv_bfloat16, float, HG>(ctx, src0, src0_gate, src1, ids, dst, glu_op, glu_limit, glu_alpha);
++            } else if (src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_BF16) {
++                launch_mul_mat_vec_e8g2_rotated<float, nv_bfloat16, HG>(ctx, src0, src0_gate, src1, ids, dst, glu_op, glu_limit, glu_alpha);
++            } else {
++                GGML_ABORT("unsupported src1/dst types for ggml_cuda_mul_mat_vec_e8g2");
++            }
++            return;
++        }
+         if (src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32) {
+             launch_mul_mat_vec_e8g2_typed<float, float, HG>(src0, src0_gate, src1, ids, dst, glu_op, glu_limit, glu_alpha, stream);
+         } else if (src1->type == GGML_TYPE_BF16 && dst->type == GGML_TYPE_BF16) {
+diff -ruN a/tests/test-e8g2-rotate-once.cpp b/tests/test-e8g2-rotate-once.cpp
+--- a/tests/test-e8g2-rotate-once.cpp	1969-12-31 18:00:00.000000000 -0600
++++ b/tests/test-e8g2-rotate-once.cpp	2026-12-24 10:38:50.732694246 -0600
+@@ -0,0 +1,217 @@
++// test-e8g2-rotate-once.cpp -- the small-batch E8G2 kernels on CUDA (up to 8 columns, or 128 tokens with MUL_MAT_ID): the version that
++// rotates src1 once must give the same BITS as the one that rotates it for every pair of rows (GGML_CUDA_E8G2_ROTATE_ONCE=0).
++// Also compared with the CPU backend (NMSE <= 5e-4, the bar of test-backend-ops), and timed.
++//
++// The program runs itself once per setting, because the switch is read only once per process. Exit code 1 on any difference.
++//
++// Build (in the fork tree, after its normal CUDA build; not registered in tests/CMakeLists.txt):
++//   g++ -O2 -std=c++17 -I ggml/include tests/test-e8g2-rotate-once.cpp -o build/bin/test-e8g2-rotate-once
++//       -L build/bin -lggml -lggml-base -lggml-cpu -lggml-cuda -lpthread -Wl,-rpath,$PWD/build/bin    (one line)
++
++#include "ggml.h"
++#include "ggml-backend.h"
++#include "ggml-cpu.h"
++#include "ggml-cuda.h"
++
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <string>
++#include <vector>
++
++enum glu_kind { NONE, SWIGLU, GEGLU, SITU };
++static const char * glu_names[] = { "", " + gate SWIGLU", " + gate GEGLU", " + gate SITU" };
++
++struct shape {
++    int64_t k, m;      // src0: k inputs, m rows
++    int64_t n;         // dense: columns; MUL_MAT_ID: tokens
++    int64_t a, b;      // dense: src0->ne[2], and how often src1 repeats it
++    int64_t experts, used;
++    bool    shared;    // MUL_MAT_ID: all slots of a token read the same input
++    glu_kind  glu;
++    ggml_type type;    // of src1 (and of dst for BF16)
++};
++
++struct data {
++    std::vector<uint8_t> up, gate;
++    std::vector<float>   x;
++    std::vector<int32_t> ids;
++};
++
++static std::vector<uint8_t> random_e8g2(const int64_t k, const int64_t rows, std::mt19937 & rng) {
++    std::vector<uint8_t> w(ggml_row_size(GGML_TYPE_E8G2, k)*rows);
++    for (size_t i = 0; i + 4 <= w.size(); i += 4) {
++        const uint32_t r = rng();
++        memcpy(&w[i], &r, 4);
++    }
++    // any code is valid; the scale (fp16, the first two bytes of a block) must be an ordinary number: 0.002 to 0.004
++    for (size_t i = 0; i < w.size(); i += ggml_type_size(GGML_TYPE_E8G2)) {
++        const uint16_t d = 0x1800 | (rng() & 0x3ff);
++        memcpy(&w[i], &d, 2);
++    }
++    return w;
++}
++
++static std::vector<float> run(ggml_backend_t backend, const shape & s, const data & in, const int reps, double * us) {
++    ggml_context * ctx = ggml_init({ 1 << 20, nullptr, true });
++    const bool     is_id = s.experts > 0;
++    ggml_tensor *  up    = ggml_new_tensor_3d(ctx, GGML_TYPE_E8G2, s.k, s.m, is_id ? s.experts : s.a);
++    ggml_tensor *  gate  = s.glu != NONE ? ggml_dup_tensor(ctx, up) : nullptr;
++    ggml_tensor *  x     = is_id ? ggml_new_tensor_3d(ctx, GGML_TYPE_F32, s.k, s.shared ? 1 : s.used, s.n) : ggml_new_tensor_3d(ctx, GGML_TYPE_F32, s.k, s.n, s.a*s.b);
++    ggml_tensor *  ids   = is_id ? ggml_new_tensor_2d(ctx, GGML_TYPE_I32, s.used, s.n) : nullptr;
++    ggml_tensor *  xt    = s.type == GGML_TYPE_F32 ? x : ggml_cast(ctx, x, s.type);
++
++    auto mul = [&](ggml_tensor * w) { return is_id ? ggml_mul_mat_id(ctx, w, xt, ids) : ggml_mul_mat(ctx, w, xt); };
++    ggml_tensor * y;
++    if (s.glu == NONE) {
++        y = mul(up);
++    } else {
++        ggml_tensor * g = mul(gate);
++        ggml_tensor * u = mul(up);
++        y = s.glu == SITU ? ggml_situ(ctx, g, u, 4.0f, 25.0f) : ggml_glu_split(ctx, u, g, s.glu == SWIGLU ? GGML_GLU_OP_SWIGLU : GGML_GLU_OP_GEGLU);
++    }
++    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
++    GGML_ASSERT(buf);
++    ggml_backend_tensor_set(up, in.up.data(), 0, ggml_nbytes(up));
++    if (gate) {
++        ggml_backend_tensor_set(gate, in.gate.data(), 0, ggml_nbytes(gate));
++    }
++    ggml_backend_tensor_set(x, in.x.data(), 0, ggml_nbytes(x));
++    if (ids) {
++        ggml_backend_tensor_set(ids, in.ids.data(), 0, ggml_nbytes(ids));
++    }
++    ggml_cgraph * gf = ggml_new_graph(ctx);
++    ggml_build_forward_expand(gf, y);
++
++    for (int i = 0; i < (reps > 1 ? 5 : 0); ++i) {
++        GGML_ASSERT(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
++    }
++    const int64_t t0 = ggml_time_us();
++    for (int i = 0; i < reps; ++i) {
++        GGML_ASSERT(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
++    }
++    *us = double(ggml_time_us() - t0)/reps;
++
++    std::vector<float> out(ggml_nelements(y));
++    if (y->type == GGML_TYPE_F32) {
++        ggml_backend_tensor_get(y, out.data(), 0, ggml_nbytes(y));
++    } else {
++        std::vector<ggml_bf16_t> t(out.size());
++        ggml_backend_tensor_get(y, t.data(), 0, ggml_nbytes(y));
++        ggml_bf16_to_fp32_row(t.data(), out.data(), out.size());
++    }
++    ggml_backend_buffer_free(buf);
++    ggml_free(ctx);
++    return out;
++}
++
++static std::vector<shape> shapes() {
++    std::vector<shape> v;
++    const ggml_type F = GGML_TYPE_F32, B = GGML_TYPE_BF16;
++    for (int n = 1; n <= 8; ++n) {
++        v.push_back({ 7168, 12288, n, 1, 1, 0, 0, false, NONE, F });       // attention of Kimi-K3.1-Pro
++        v.push_back({ 12288, 7168, n, 1, 1, 0, 0, false, NONE, F });
++        v.push_back({ 512, 1001, n, 1, 1, 0, 0, false, NONE, F });         // rows not divisible by 4
++        v.push_back({ 256, 3, n, 2, 2, 0, 0, false, NONE, F });            // fewer rows than a block handles, broadcast
++        v.push_back({ 1024, 66, n, 3, 1, 0, 0, false, NONE, B });
++        v.push_back({ 1024, 66, n, 1, 1, 0, 0, false, SWIGLU, F });
++        v.push_back({ 512, 257, n, 1, 1, 0, 0, false, SITU, B });
++    }
++    for (const int n : { 1, 3, 8, 33, 128 }) {                             // routed experts of Kimi-K3.1-Pro: 16 per token
++        v.push_back({ 3584, 3072, n, 1, 1, 32, 16, true,  NONE, F });      // gate or up alone
++        v.push_back({ 3584, 3072, n, 1, 1, 32, 16, true,  SITU, F });      // gate + up fused
++        v.push_back({ 3072, 3584, n, 1, 1, 32, 16, false, NONE, F });      // down
++        v.push_back({ 512, 250, n, 1, 1, 9, 4, true,  SWIGLU, B });
++        v.push_back({ 512, 250, n, 1, 1, 9, 4, false, GEGLU, F });
++    }
++    return v;
++}
++
++static int child(const char * path) {
++    ggml_time_init();
++    ggml_backend_t gpu = ggml_backend_cuda_init(0), cpu = ggml_backend_cpu_init();
++    ggml_backend_cpu_set_n_threads(cpu, 8);
++    FILE * f = fopen(path, "wb");
++    if (!gpu || !cpu || !f) {
++        fprintf(stderr, "FATAL: no CUDA device, or cannot write %s\n", path);
++        return 2;
++    }
++    std::mt19937 rng(7);
++    std::normal_distribution<float> normal(0.0f, 1.0f);
++    int bad = 0;
++    for (const auto & s : shapes()) {
++        const bool    is_id = s.experts > 0;
++        const int64_t rows  = s.m*(is_id ? s.experts : s.a);
++        data in;
++        in.up = random_e8g2(s.k, rows, rng);
++        if (s.glu != NONE) {
++            in.gate = random_e8g2(s.k, rows, rng);
++        }
++        in.x.resize(s.k*s.n*(is_id ? (s.shared ? 1 : s.used) : s.a*s.b));
++        for (auto & z : in.x) {
++            z = normal(rng);
++        }
++        if (is_id) {
++            for (int64_t t = 0; t < s.n; ++t) {
++                const int first = rng() % s.experts;
++                for (int64_t i = 0; i < s.used; ++i) {
++                    in.ids.push_back((t + i) % 7 == 6 ? -1 : int((first + i) % s.experts)); // -1: a pruned expert gives zeros
++                }
++            }
++        }
++        double us, us_cpu;
++        const auto y = run(gpu, s, in, 30, &us);
++        fwrite(y.data(), sizeof(float), y.size(), f);
++        const auto r = run(cpu, s, in, 1, &us_cpu);
++        double num = 0.0, den = 0.0;
++        for (size_t i = 0; i < y.size(); ++i) {
++            num += (double(y[i]) - r[i])*(double(y[i]) - r[i]);
++            den += double(r[i])*r[i];
++        }
++        const bool ok = num <= 5e-4*den; // false for NaN too
++        bad += !ok;
++        printf("%s %5lld -> %5lld, %3lld %s%s%s|%9.1f us, NMSE to CPU %.1e %s\n", is_id ? "MUL_MAT_ID" : "MUL_MAT   ", (long long) s.k, (long long) s.m, (long long) s.n,
++                is_id ? (s.shared ? "tokens, one input" : "tokens, own inputs") : "columns", s.type == GGML_TYPE_BF16 ? ", bf16" : "", glu_names[s.glu], us, num/den, ok ? "ok" : "FAIL");
++    }
++    fclose(f);
++    return bad ? 1 : 0;
++}
++
++int main(int argc, char ** argv) {
++    if (argc == 2) {
++        return child(argv[1]);
++    }
++    std::vector<std::string> lines[2];
++    std::vector<char>        bits[2];
++    int rc = 0;
++    for (int v = 0; v < 2; ++v) {
++        setenv("GGML_CUDA_E8G2_ROTATE_ONCE", v ? "1" : "0", 1);
++        const std::string path = std::string("rotate-once-") + (v ? "1" : "0") + ".bin";
++        FILE * p = popen((std::string("\"") + argv[0] + "\" " + path).c_str(), "r");
++        char line[512];
++        while (p && fgets(line, sizeof(line), p)) {
++            lines[v].push_back(line);
++        }
++        rc |= !p || pclose(p) != 0;
++        FILE * f = fopen(path.c_str(), "rb");
++        char buf[65536];
++        for (size_t n; f && (n = fread(buf, 1, sizeof(buf), f)) > 0; ) {
++            bits[v].insert(bits[v].end(), buf, buf + n);
++        }
++        if (f) {
++            fclose(f);
++        }
++        remove(path.c_str());
++    }
++    const size_t want = shapes().size();
++    for (size_t i = 0; i < lines[0].size() && i < lines[1].size(); ++i) {
++        const auto cut = [](const std::string & s) { return s.find('|'); };
++        const double t0 = atof(lines[0][i].c_str() + cut(lines[0][i]) + 1), t1 = atof(lines[1][i].c_str() + cut(lines[1][i]) + 1);
++        printf("%-68s before %8.1f us, now %8.1f us, %5.2fx as fast  %s", lines[1][i].substr(0, cut(lines[1][i])).c_str(), t0, t1, t0/t1, lines[1][i].substr(lines[1][i].find("NMSE")).c_str());
++    }
++    const bool same = !bits[0].empty() && bits[0] == bits[1];
++    printf("%zu of %zu cases ran; results %s (%zu values); compared with the CPU: %s\n", lines[1].size(), want, same ? "BIT-IDENTICAL" : "DIFFER", bits[1].size()/sizeof(float), rc ? "FAIL" : "ok");
++    return !same || rc || lines[0].size() != want || lines[1].size() != want;
++}

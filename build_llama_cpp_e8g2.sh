@@ -99,7 +99,9 @@ for s in \
   apply_e8_metal_hybrid_id_v12_10.py apply_e8_metal_sram_cb_v12_11.py \
   apply_fused_situ_and_zeroshift_v12_12.py apply_fused_res_mix_v12_13.py \
   apply_cuda_situ_resmix_v12_13.py apply_matryoshka_e8.py \
-  apply_geotier_v13_1_mmq.py apply_matryoshka_e8_runtime_v13_1.py \
+  apply_geotier_v13_1_mmq.py apply_geotier_v13_2_prerot.py \
+  apply_geotier_v13_2_dspark_cump.py \
+  apply_matryoshka_e8_runtime_v13_1.py \
   apply_geotier_sticky_router.py; do
   if [[ -f "${RUNTIME_DIR}/${s}" ]]; then
     python3 "${RUNTIME_DIR}/${s}" "${OUT_DIR}"
