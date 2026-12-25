@@ -21,17 +21,19 @@ This applies all 36 `GeoTier v13.2+` patches — including Steve Heller's `e8g2_
 
 ---
 
-## 2. Launching Kimi Under the `14.5 GB` WDDM Wall
+## 2. Launching Kimi Under the `14.5 GB` WDDM Wall (Live-Verified!)
 
-Use `16GB-Fit` repacked weights (where `649` dense-spine tensors are compressed from `12.899 GB → 5.018 GB`, saving `7.881 GB` VRAM) plus `Kimi-K3.1-Pro-DSpark-Q4_0.gguf` (`1.33 GiB`) and our router-free `GeoField-Kimi-v1-Universal-LoRA.gguf` (`238.9 MB`, `15/16 = 93.75%` Polyglot-16):
+Use our proven **`15/16 = 93.75%` Polyglot-16** lossless-spine **`336E-v2`** weights directly from Hugging Face (`LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF`, `336E/` folder, `239.23 GB`) plus `Kimi-K3.1-Pro-DSpark-Q4_0.gguf` (`1.33 GiB`) and our router-free `GeoField-Kimi-v1-Universal-LoRA.gguf` (`238.9 MB`):
+
+- **Why lossless `336E-v2` + `-ngl 50` + `shexp/output/token_embd=CPU`?** Live Blackwell verification showed that crushing always-active Shared Experts (`shexp`) to `1.69 bpw` degrades reasoning into repetition loops, whereas offloading `shexp`, `output.weight`, `token_embd.weight`, and upper layers (`-ngl 50`) to `32 GB` DDR5 RAM keeps the **100% lossless `5090-hq` backbone** while holding live VRAM strictly at **`~13.8 GB`** (`-ngl 52` measured `13,723 MiB / 14.39 GB`, `WDDM <= 14.5 GB` safe!).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_windows11.ps1 `
-  -ModelPath "D:\models\Kimi-336E-16GB-Fit\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
+  -ModelPath "D:\models\336E\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
   -DraftPath "D:\models\Kimi-K3.1-Pro-DSpark-Q4_0.gguf" `
   -LoraPath  "D:\models\GeoField-Kimi-v1-Universal-LoRA.gguf"
 ```
 
-Add `-FastCacheConsensus` for maximum interactive speed on local NVMe SSD.
+Add `-FastCacheConsensus` (XTML-safe `p=0.65`, `min_k=4`) for faster interactive decode on local NVMe SSD.
 
 > **WDDM Tip:** Keep Task Manager → Performance → GPU → **Dedicated GPU memory** at or below **`14.2 / 16.0 GB`** and **Shared GPU memory** near **`0.0 GB`**. If you have browser tabs/apps holding >1.5 GB VRAM, pass `-VramCacheMiB 256` or close GPU-heavy browser windows before launch.

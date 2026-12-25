@@ -731,8 +731,28 @@ def apply(repo: Path) -> None:
     print("SUCCESS: GeoTier v13.3 native CUDA E8M_CLIFFS (1.0625 bpw) kernels & dispatch applied cleanly!")
 
 
+def apply_ggml_quantize_chunk(repo: Path) -> None:
+    ggml_c = repo / "ggml/src/ggml.c"
+    if not ggml_c.is_file():
+        return
+    txt = ggml_c.read_text(encoding="utf-8")
+    if "case GGML_TYPE_E8M_CLIFFS: result = quantize_e8m_cliffs" in txt:
+        print(f"[skip] {ggml_c.name} already handles GGML_TYPE_E8M_CLIFFS in ggml_quantize_chunk")
+        return
+    for line in txt.splitlines():
+        if "GGML_TYPE_E8RM13" in line and "quantize_e8rm13" in line:
+            new_line = (
+                line
+                + "\n        case GGML_TYPE_E8M_CLIFFS: result = quantize_e8m_cliffs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;"
+            )
+            ggml_c.write_text(txt.replace(line, new_line, 1), encoding="utf-8")
+            print(f"[ok]   {ggml_c} (ggml_quantize_chunk GGML_TYPE_E8M_CLIFFS)")
+            return
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         print("Usage: python3 apply_e8m_cliffs_cuda_v13_3.py /path/to/llama-cpp-e8g2")
         sys.exit(2)
     apply(Path(sys.argv[1]))
+    apply_ggml_quantize_chunk(Path(sys.argv[1]))

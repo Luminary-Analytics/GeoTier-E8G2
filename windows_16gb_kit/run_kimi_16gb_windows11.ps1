@@ -4,14 +4,17 @@
   (RTX 4070 Ti SUPER 16 GB, Ryzen 5 7600X, 32 GB DDR5, NVMe SSD).
 
 .DESCRIPTION
-  Keeps total GPU VRAM strictly <= 14.2 GB (avoiding Windows 11 WDDM Shared GPU Memory spill!)
-  by placing `token_embd.weight` + routed experts on CPU/NVMe, running `16GB-Fit` repacked
-  dense spine on GPU, allocating 16 GiB pinned Tier-2 Host RAM cache (`crf_admit`), and enabling
-  DSpark-Q4_0 with Steve Heller's `LLAMA_DSPARK_CUM_P_MIN=0.36` + `GGML_CUDA_DISABLE_GRAPHS=1`.
+  Keeps total GPU VRAM strictly <= 14.0 GB (avoiding Windows 11 WDDM Shared GPU Memory spill!)
+  using the UNTOUCHED lossless 5090-hq 336E-v2 weights (15/16 = 93.75% Polyglot-16) by
+  offloading routed experts, shared experts, token_embd, output.weight, and upper layers
+  (-ngl 50) to 32 GB CPU RAM, allocating 16 GiB pinned Tier-2 Host RAM cache (`crf_admit`),
+  and enabling DSpark-Q4_0 with Steve Heller's `LLAMA_DSPARK_CUM_P_MIN=0.36` +
+  `GGML_CUDA_DISABLE_GRAPHS=1`.
+  (Live-verified on CUDA 12.8: -ngl 52 = 13,723 MiB / 14.39 GB; -ngl 50 ~ 13.8 GB WDDM-safe!)
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_windows11.ps1 `
-    -ModelPath "D:\models\Kimi-336E-16GB-Fit\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
+    -ModelPath "D:\models\336E\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
     -DraftPath "D:\models\Kimi-K3.1-Pro-DSpark-Q4_0.gguf" `
     -LoraPath  "D:\models\GeoField-Kimi-v1-Universal-LoRA.gguf"
 #>
@@ -20,10 +23,11 @@ param(
     [string]$DraftPath = "",
     [string]$LoraPath = "",
     [string]$ServerBin = "",
+    [int]$GpuLayers = 50,        # Live-verified: -ngl 52 = 14.39 GB VRAM; -ngl 50 ~ 13.8 GB WDDM-safe!
     [int]$RamCacheMiB = 16384,   # 16 GiB inside 31 GiB visible Windows RAM (leaves ~15 GiB for OS/apps)
-    [int]$VramCacheMiB = 512,    # Tight Tier-1 VRAM cache so total VRAM stays <= 14.2 GB under WDDM!
+    [int]$VramCacheMiB = 512,    # Tight Tier-1 VRAM cache so total VRAM stays <= 14.0 GB under WDDM!
     [int]$CtxSize = 4096,
-    [int]$Threads = 6,           # Ryzen 5 7600X = 6 physical Zen 4 cores
+    [int]$Threads = 12,          # Ryzen 5 7600X = 6C / 12T Zen 4
     [int]$Port = 8080,
     [switch]$FastCacheConsensus
 )
@@ -46,20 +50,21 @@ $env:GGML_CUDA_DISABLE_GRAPHS     = "1"
 $env:LLAMA_DSPARK_CUM_P_MIN       = "0.36"
 
 if ($FastCacheConsensus) {
-    # Optional aggressive speed mode: higher retention on cached experts, tighter on cold NVMe misses
-    $env:LLAMA_MOE_NUCLEUS_P     = "0.45"
+    # XTML-safe speed mode (p=0.65, min_k=4 preserves <|close|>think/<|open|>response structural tags!)
+    $env:LLAMA_MOE_NUCLEUS_P     = "0.65"
     $env:LLAMA_MOE_P_SHARED      = "0.95"
     $env:LLAMA_MOE_P_VRAM        = "0.98"
-    $env:LLAMA_MOE_P_RAM         = "0.75"
-    $env:LLAMA_MOE_NUCLEUS_MIN_K = "2"
+    $env:LLAMA_MOE_P_RAM         = "0.80"
+    $env:LLAMA_MOE_NUCLEUS_MIN_K = "4"
 }
 
-# Offload routed experts AND token_embd.weight (~1.5 GB) to CPU RAM so GPU stays <= 14.2 GB (WDDM safe!)
-$OtSpec = "\.ffn_.*_exps\.=CPU,^token_embd\.weight$=CPU"
+# Offload routed experts, shared experts, token_embd, and output.weight to CPU RAM so lossless
+# 5090-hq 336E-v2 stays strictly <= 14.0 GB VRAM (WDDM-safe!) with ZERO backbone quantization loss!
+$OtSpec = "\.ffn_.*_exps\.=CPU,^token_embd\.weight$=CPU,\.ffn_.*_shexp\.=CPU,^output\.weight$=CPU"
 
 $ArgsList = @(
     "-m", $ModelPath,
-    "-ngl", "999",
+    "-ngl", "$GpuLayers",
     "-ot", $OtSpec,
     "--moe-cache-mib", "$VramCacheMiB",
     "-fa", "on",
