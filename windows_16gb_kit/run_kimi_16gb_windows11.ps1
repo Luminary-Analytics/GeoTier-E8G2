@@ -23,7 +23,7 @@ param(
     [string]$DraftPath = "",
     [string]$LoraPath = "",
     [string]$ServerBin = "",
-    [int]$GpuLayers = 58,        # With ffn_routed_.* co-located on CPU (-2.15 GB VRAM & -184 PCIe copies/tok!), -ngl 58 stays ~13.9 GB WDDM-safe!
+    [int]$GpuLayers = 62,        # Live-verified on Ada sm_89: -ngl 58 = 13.27 GB, -ngl 64 = 14.12 GB (or -ngl 70 = 14.01 GB w/ safe-16gb!)
     [int]$RamCacheMiB = 16384,   # 16 GiB inside 31 GiB visible Windows RAM (leaves ~15 GiB for OS/apps)
     [int]$VramCacheMiB = 512,    # Tight Tier-1 VRAM cache so total VRAM stays <= 14.0 GB under WDDM!
     [int]$CtxSize = 4096,

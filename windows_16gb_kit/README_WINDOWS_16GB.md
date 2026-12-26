@@ -27,7 +27,10 @@ This applies all 36 `GeoTier v13.2+` patches — including Steve Heller's `e8g2_
 
 Use our proven **`15/16 = 93.75%` Polyglot-16** lossless-spine **`336E-v2`** weights directly from Hugging Face (`LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF`, `336E/` folder, `239.23 GB`) plus `Kimi-K3.1-Pro-DSpark-Q4_0.gguf` (`1.33 GiB`) and our router-free `GeoField-Kimi-v1-Universal-LoRA.gguf` (`238.9 MB`):
 
-- **Why lossless `336E-v2` + `-ngl 58` + `ffn_routed`/`shexp`/`output`/`token_embd=CPU`?** Live Blackwell verification showed that crushing always-active Shared Experts (`shexp`) to `1.69 bpw` degrades reasoning into repetition loops, whereas co-locating `ffn_routed_{up,down}` (`2.15 GB`, eliminating `184` GPU↔CPU PCIe copies/token!) alongside `ffn_.*_exps`, `shexp`, `output.weight`, and `token_embd.weight` in `32 GB` DDR5 RAM keeps the **100% lossless `5090-hq` backbone** while fitting `58` full Attention/KDA layers cleanly under **`14.0 GB` VRAM (`WDDM <= 14.5 GB` safe)**. *(Optional: run `runtime/repack_kimi_16gb_fit.py --profile safe-16gb` to losslessly compress `F32 → Q8_0` routers [`0.003%` NMSE] + `Q8_0 → Q4_0` dense attention for another `~1.35 GB` VRAM headroom, unlocking `-GpuLayers 66`!)*
+- **Live-Verified Ada `sm_89` VRAM Ledger (`336E-v2` + `ffn_routed`/`shexp`/`output`/`token_embd=CPU` + `DSpark-Q4_0` + `LoRA`):**
+  - Unmodified `336E-v2` at `-GpuLayers 58`: **`12,658 MiB` (`13.27 GB`)**
+  - Unmodified `336E-v2` at `-GpuLayers 64`: **`13,462 MiB` (`14.12 GB`)** *(launcher defaults safely to `-GpuLayers 62` ≈ `13.8 GB` WDDM-safe!)*
+  - `safe-16gb` repacked `336E-v2` (`runtime/repack_kimi_16gb_fit.py --profile safe-16gb`, `F32→Q8_0` routers + `Q8_0→Q4_0` dense attn, 0 `shexp` touched, `-1.25 GB` VRAM) at **`-GpuLayers 70`**: **`13,362 MiB` (`14.01 GB`)** — **`70/93` full Attention/KDA layers directly on a 16 GB Ada GPU!**
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_windows11.ps1 `
