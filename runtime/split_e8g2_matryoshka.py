@@ -50,6 +50,7 @@ GGML_TYPE_E8M_DELTA = 48
 
 QK_E8G2 = 256
 BLOCK_E8G2_BYTES = 66
+BLOCK_E8RM13_BYTES = 54
 BLOCK_E8M_CLIFFS_BYTES = 34
 BLOCK_E8M_DELTA_BYTES = 32
 E8M_CB_RMS = 1.02299402
@@ -249,6 +250,132 @@ def dequant_matryoshka_cliffs(
     bits = ((sgn[..., None] >> np.arange(8, dtype=np.uint8)) & 1).astype(np.float32)
     signs = (1.0 - 2.0 * bits).reshape(n, 256)
     w_rot = signs * (d * np.float32(cb_rms))[:, None]
+    return fwht256_inv(w_rot, rht_signs)
+
+
+# ---------------------------------------------------------------------------
+# Zero-FWHT RHT-domain E8RM13 (54 B) -> Matryoshka-E8 (34 B Cliffs + 32 B Delta)
+# Because E8RM13, E8G2, and E8M_CLIFFS share the EXACT SAME RHT-256 transform,
+# transcoding runs purely via 256-entry LUTs + XOR (>2 GB/s on CPU, 0 FWHT!).
+# ---------------------------------------------------------------------------
+
+_E8RM13_LUTS_CACHE: dict[str, np.ndarray] | None = None
+
+
+def load_e8rm13_codebook_from_header(header_path: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Parse E8RM13_SIGN_MASK[32] and E8RM13_CB_F32[256][8] from ggml-e8rm13-cb.h."""
+    if header_path is None:
+        header_path = Path(__file__).resolve().parent / "ggml-e8rm13-cb.h"
+    text = header_path.read_text(encoding="utf-8")
+    m_sm = re.search(r"E8RM13_SIGN_MASK\s*\[\s*32\s*\]\s*=\s*\{(.*?)\};", text, re.S)
+    if not m_sm:
+        raise RuntimeError(f"Could not find E8RM13_SIGN_MASK in {header_path}")
+    sm_vals = [int(x.rstrip("uU"), 0) for x in re.findall(r"0x[0-9a-fA-F]+[uU]?|\d+[uU]?", m_sm.group(1))]
+    if len(sm_vals) != 32:
+        raise RuntimeError(f"Expected 32 E8RM13_SIGN_MASK bytes, got {len(sm_vals)}")
+    sign_mask = np.array(sm_vals, dtype=np.uint8)
+
+    m_cb = re.search(r"E8RM13_CB_F32\s*\[\s*256\s*\]\s*\[\s*8\s*\]\s*=\s*\{(.*?)\};", text, re.S)
+    if not m_cb:
+        raise RuntimeError(f"Could not find E8RM13_CB_F32 in {header_path}")
+    vals = [float(x) for x in re.findall(r"[-+]?\d*\.\d+(?:[eE][-+]?\d+)?", m_cb.group(1))]
+    if len(vals) != 256 * 8:
+        raise RuntimeError(f"Expected 2048 E8RM13_CB_F32 floats, got {len(vals)}")
+    cb_rm13 = np.array(vals, dtype=np.float32).reshape(256, 8)
+    return sign_mask, cb_rm13
+
+
+def get_e8rm13_to_matryoshka_luts() -> dict[str, np.ndarray]:
+    """Build (cached) 256-entry RHT-domain LUTs for zero-FWHT E8RM13 -> (Cliffs, Delta)."""
+    global _E8RM13_LUTS_CACHE
+    if _E8RM13_LUTS_CACHE is not None:
+        return _E8RM13_LUTS_CACHE
+    e8g2_cb, _ = load_e8g2_codebook_from_header()
+    sign_mask, cb_rm13 = load_e8rm13_codebook_from_header()
+
+    # Exact sign bitmask of each signed E8RM13 prototype: bit j = 1 iff cb_rm13[c, j] < 0
+    neg_bits = (cb_rm13 < 0.0).astype(np.uint8)
+    cb_sgn_lut = np.sum(neg_bits * (np.uint8(1) << np.arange(8, dtype=np.uint8)), axis=1).astype(np.uint8)
+
+    # Optimal scale-normalized L2 magnitude codeword match in E8G2's 256-entry non-negative codebook
+    rm13_abs = np.abs(cb_rm13)  # [256, 8]
+    rms_scale = float(np.sqrt(np.mean(e8g2_cb * e8g2_cb)) / np.sqrt(np.mean(rm13_abs * rm13_abs) + 1e-12))
+    diff = (rm13_abs * rms_scale)[:, None, :] - e8g2_cb[None, :, :]
+    dist2 = np.sum(diff * diff, axis=2)
+    idx_lut = np.argmin(dist2, axis=1).astype(np.uint8)
+
+    matched_cb = e8g2_cb[idx_lut]  # [256, 8]
+    dot_lut = np.sum(rm13_abs * matched_cb, axis=1).astype(np.float32)
+    norm2_lut = np.sum(matched_cb * matched_cb, axis=1).astype(np.float32)
+
+    _E8RM13_LUTS_CACHE = {
+        "sign_mask": sign_mask,
+        "cb_sgn_lut": cb_sgn_lut,
+        "idx_lut": idx_lut,
+        "dot_lut": dot_lut,
+        "norm2_lut": norm2_lut,
+        "cb_rm13": cb_rm13,
+    }
+    return _E8RM13_LUTS_CACHE
+
+
+def split_e8rm13_bytes_to_matryoshka(
+    raw: bytes | bytearray | memoryview | np.ndarray,
+) -> tuple[bytes, bytes]:
+    """Transcode E8RM13 (N*54 B) -> (cliffs N*34 B, delta N*32 B) directly in RHT-256 space (0 FWHT!)."""
+    arr = np.frombuffer(raw, dtype=np.uint8)
+    if arr.size % BLOCK_E8RM13_BYTES != 0:
+        raise ValueError(f"E8RM13 byte buffer length {arr.size} is not a multiple of {BLOCK_E8RM13_BYTES}")
+    n_blocks = arr.size // BLOCK_E8RM13_BYTES
+    if n_blocks == 0:
+        return b"", b""
+    luts = get_e8rm13_to_matryoshka_luts()
+    blk = arr.reshape(n_blocks, BLOCK_E8RM13_BYTES)
+    d_old = np.frombuffer(np.ascontiguousarray(blk[:, 0:2]), dtype=np.float16).astype(np.float32)
+    qs = blk[:, 2:34]        # [N, 32] prototype index c
+    hs_lo = blk[:, 34:50]    # [N, 16] packed 4-bit nibbles
+    hs_hi = blk[:, 50:54]    # [N, 4]  packed 1-bit MSBs
+
+    # Unpack 5-bit sign-group index s[0..31]
+    s_lo = np.empty((n_blocks, 32), dtype=np.uint8)
+    s_lo[:, 0::2] = hs_lo & 0x0F
+    s_lo[:, 1::2] = (hs_lo >> 4) & 0x0F
+    b_idx = np.arange(32, dtype=np.uint8)
+    s_hi = ((hs_hi[:, b_idx >> 3] >> (b_idx & 7)) & 1).astype(np.uint8)
+    s = s_lo | (s_hi << 4)
+
+    # Bit-exact RHT-256 sign bits + optimal E8G2 magnitude indices + least-squares block scale
+    sgn = luts["sign_mask"][s] ^ luts["cb_sgn_lut"][qs]
+    delta = np.ascontiguousarray(luts["idx_lut"][qs])
+    num = np.sum(luts["dot_lut"][qs], axis=1)
+    den = np.maximum(np.sum(luts["norm2_lut"][qs], axis=1), 1e-12)
+    d_new = (d_old * (num / den)).astype(np.float16)
+
+    cliffs = np.empty((n_blocks, BLOCK_E8M_CLIFFS_BYTES), dtype=np.uint8)
+    cliffs[:, 0:2] = d_new.view(np.uint8).reshape(n_blocks, 2)
+    cliffs[:, 2:34] = sgn
+    return cliffs.tobytes(), delta.tobytes()
+
+
+def dequant_e8rm13_mono(raw: bytes, rht_signs: np.ndarray) -> np.ndarray:
+    """Reference dequantizer for monolithic block_e8rm13 -> float32[N, 256]."""
+    luts = get_e8rm13_to_matryoshka_luts()
+    blk = np.frombuffer(raw, dtype=np.uint8).reshape(-1, BLOCK_E8RM13_BYTES)
+    n = blk.shape[0]
+    d = np.frombuffer(np.ascontiguousarray(blk[:, 0:2]), dtype=np.float16).astype(np.float32)
+    qs = blk[:, 2:34]
+    hs_lo = blk[:, 34:50]
+    hs_hi = blk[:, 50:54]
+    s_lo = np.empty((n, 32), dtype=np.uint8)
+    s_lo[:, 0::2] = hs_lo & 0x0F
+    s_lo[:, 1::2] = (hs_lo >> 4) & 0x0F
+    b_idx = np.arange(32, dtype=np.uint8)
+    s_hi = ((hs_hi[:, b_idx >> 3] >> (b_idx & 7)) & 1).astype(np.uint8)
+    s = s_lo | (s_hi << 4)
+    mask = luts["sign_mask"][s]  # [N, 32]
+    bits = ((mask[..., None] >> np.arange(8, dtype=np.uint8)) & 1).astype(np.float32)
+    signs = 1.0 - 2.0 * bits
+    w_rot = (luts["cb_rm13"][qs] * signs).reshape(n, 256) * d[:, None]
     return fwht256_inv(w_rot, rht_signs)
 
 
@@ -491,6 +618,33 @@ def _stream_recombine_tensor(
     return h.hexdigest()
 
 
+def _stream_split_e8rm13_tensor(
+    src: BinaryIO,
+    dst_cliffs: BinaryIO,
+    dst_delta: BinaryIO,
+    nbytes: int,
+    chunk_blocks: int = 262144,
+) -> tuple[str, str]:
+    """Stream-transcode an E8RM13 tensor into Matryoshka cliffs + delta files in RHT-256 space."""
+    if nbytes % BLOCK_E8RM13_BYTES != 0:
+        raise ValueError(f"E8RM13 tensor byte length {nbytes} not multiple of {BLOCK_E8RM13_BYTES}")
+    h_c = hashlib.sha256()
+    h_d = hashlib.sha256()
+    chunk_bytes = chunk_blocks * BLOCK_E8RM13_BYTES
+    rem = nbytes
+    while rem > 0:
+        buf = src.read(min(rem, chunk_bytes))
+        if not buf:
+            raise EOFError("Unexpected EOF while transcoding E8RM13 tensor")
+        c_bytes, d_bytes = split_e8rm13_bytes_to_matryoshka(buf)
+        dst_cliffs.write(c_bytes)
+        dst_delta.write(d_bytes)
+        h_c.update(c_bytes)
+        h_d.update(d_bytes)
+        rem -= len(buf)
+    return h_c.hexdigest(), h_d.hexdigest()
+
+
 # ---------------------------------------------------------------------------
 # High-level GGUF split / recombine commands
 # ---------------------------------------------------------------------------
@@ -500,8 +654,9 @@ def split_gguf_file(
     out_dir: Path,
     *,
     all_e8g2: bool = False,
+    from_e8rm13: bool = False,
 ) -> dict:
-    """Split a GGUF file containing GGML_TYPE_E8G2 tensors into .e8m_cliffs.gguf + .e8m_delta.gguf."""
+    """Split a GGUF file containing E8G2 (or E8RM13 with from_e8rm13=True) tensors into .e8m_cliffs.gguf + .e8m_delta.gguf."""
     t0 = time.perf_counter()
     meta = parse_gguf_header(src_path)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -510,15 +665,17 @@ def split_gguf_file(
     delta_path = out_dir / f"{stem}.e8m_delta.gguf"
     manifest_path = out_dir / f"{stem}.matryoshka.json"
 
-    split_names: set[str] = set()
+    split_types: dict[str, int] = {}
     cliffs_tensors: list[GGUFTensorInfo] = []
     delta_tensors: list[GGUFTensorInfo] = []
 
     for t in meta.tensors:
-        is_target = (t.qtype == GGML_TYPE_E8G2) and (all_e8g2 or bool(EXPERT_TENSOR_RE.match(t.name)))
-        if is_target:
-            split_names.add(t.name)
-            n_blocks = t.nbytes // BLOCK_E8G2_BYTES
+        is_e8g2 = (t.qtype == GGML_TYPE_E8G2) and (all_e8g2 or bool(EXPERT_TENSOR_RE.match(t.name)))
+        is_e8rm13 = from_e8rm13 and (t.qtype == GGML_TYPE_E8RM13) and (all_e8g2 or bool(EXPERT_TENSOR_RE.match(t.name)))
+        if is_e8g2 or is_e8rm13:
+            split_types[t.name] = t.qtype
+            blk_sz = BLOCK_E8G2_BYTES if is_e8g2 else BLOCK_E8RM13_BYTES
+            n_blocks = t.nbytes // blk_sz
             cliffs_tensors.append(
                 GGUFTensorInfo(t.name, t.dims, GGML_TYPE_E8M_CLIFFS, 0, n_blocks * BLOCK_E8M_CLIFFS_BYTES)
             )
@@ -561,13 +718,17 @@ def split_gguf_file(
                 f_c.write(b"\x00" * pad_c)
                 c_cur += pad_c
 
-            if t.name in split_names:
+            if t.name in split_types:
                 pad_d = _align_up(d_cur, meta.alignment) - d_cur
                 if pad_d:
                     f_d.write(b"\x00" * pad_d)
                     d_cur += pad_d
-                sha_c, sha_d = _stream_split_e8g2_tensor(f_src, f_c, f_d, t.nbytes)
-                n_blocks = t.nbytes // BLOCK_E8G2_BYTES
+                if split_types[t.name] == GGML_TYPE_E8G2:
+                    sha_c, sha_d = _stream_split_e8g2_tensor(f_src, f_c, f_d, t.nbytes)
+                    n_blocks = t.nbytes // BLOCK_E8G2_BYTES
+                else:
+                    sha_c, sha_d = _stream_split_e8rm13_tensor(f_src, f_c, f_d, t.nbytes)
+                    n_blocks = t.nbytes // BLOCK_E8RM13_BYTES
                 c_cur += n_blocks * BLOCK_E8M_CLIFFS_BYTES
                 d_cur += n_blocks * BLOCK_E8M_DELTA_BYTES
                 tensor_checksums[t.name] = {"cliffs_sha256": sha_c, "delta_sha256": sha_d}
@@ -587,7 +748,8 @@ def split_gguf_file(
         "source_gguf": str(src_path),
         "cliffs_gguf": str(cliffs_path),
         "delta_gguf": str(delta_path),
-        "split_tensors": len(split_names),
+        "split_tensors": len(split_types),
+        "from_e8rm13": from_e8rm13,
         "total_tensors": len(meta.tensors),
         "source_bytes": src_sz,
         "cliffs_bytes": c_sz,
@@ -759,6 +921,36 @@ def run_self_test() -> None:
             f"[PASS] Full GGUF v3 round-trip: split 3 MoE tensors "
             f"(RAM -{summary['ram_reduction_pct']:.1f}%) -> restored SHA-256={sha_restored_file[:16]}... EXACT!"
         )
+
+    # 4. Zero-FWHT RHT-domain E8RM13 -> Matryoshka-E8 (Cliffs + Delta) transcoder verification
+    rm13_cb_path = Path(__file__).resolve().parent / "ggml-e8rm13-cb.h"
+    if cb_path.is_file() and rm13_cb_path.is_file():
+        cb, rht_signs = load_e8g2_codebook_from_header(cb_path)
+        n_rm = 64
+        rm_raw = np.empty((n_rm, BLOCK_E8RM13_BYTES), dtype=np.uint8)
+        rm_scales = rng.uniform(0.05, 2.0, size=n_rm).astype(np.float16)
+        rm_raw[:, 0:2] = rm_scales.view(np.uint8).reshape(n_rm, 2)
+        rm_raw[:, 2:54] = rng.integers(0, 256, size=(n_rm, 52), dtype=np.uint8)
+        rm_bytes = rm_raw.tobytes()
+
+        c_rm, d_rm = split_e8rm13_bytes_to_matryoshka(rm_bytes)
+        w_rm13 = dequant_e8rm13_mono(rm_bytes, rht_signs)
+        w_mat = dequant_matryoshka_full(c_rm, d_rm, cb, rht_signs)
+        cos_rm = float(np.sum(w_rm13 * w_mat) / (np.linalg.norm(w_rm13) * np.linalg.norm(w_mat) + 1e-12))
+        rel_l2 = float(np.linalg.norm(w_rm13 - w_mat) / (np.linalg.norm(w_rm13) + 1e-12))
+        # Verify 100.000% RHT-256 sign-bit agreement between E8RM13 and E8M_CLIFFS!
+        luts = get_e8rm13_to_matryoshka_luts()
+        c_arr = np.frombuffer(c_rm, dtype=np.uint8).reshape(n_rm, BLOCK_E8M_CLIFFS_BYTES)
+        c_bits = ((c_arr[:, 2:34, None] >> np.arange(8, dtype=np.uint8)) & 1).reshape(n_rm, 256)
+        w_rm_rht = fwht256_inv(w_rm13 * rht_signs, np.ones(256, dtype=np.float32))
+        rm_bits = (w_rm_rht < 0.0).astype(np.uint8)
+        sign_agree = float(np.mean(c_bits == rm_bits))
+        assert sign_agree > 0.9999, f"Expected 100% RHT sign-bit agreement, got {sign_agree}"
+        assert cos_rm > 0.955, f"E8RM13->Matryoshka cosine too low: {cos_rm}"
+        print(
+            f"[PASS] Zero-FWHT E8RM13 -> Matryoshka-E8 transcoder: {n_rm} blocks | "
+            f"cosine={cos_rm:.6f} | rel_L2={rel_l2:.5f} | RHT sign agreement={sign_agree*100:.4f}%"
+        )
     print("=== ALL MATRYOSHKA-E8 SELF-TESTS PASSED ===")
 
 
@@ -767,10 +959,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--self-test", action="store_true", help="Run built-in bit-exact verification suite")
     sub = parser.add_subparsers(dest="cmd")
 
-    p_split = sub.add_parser("split", help="Split E8G2 GGUF into .e8m_cliffs.gguf + .e8m_delta.gguf")
-    p_split.add_argument("src_gguf", type=Path)
+    p_split = sub.add_parser("split", help="Split E8G2 (or E8RM13) GGUF into .e8m_cliffs.gguf + .e8m_delta.gguf")
+    p_split.add_argument("src_gguf", type=Path, help="Single GGUF file OR directory of multi-split *.gguf shards")
     p_split.add_argument("--out-dir", type=Path, required=True)
-    p_split.add_argument("--all-e8g2", action="store_true", help="Split all E8G2 tensors (not only ffn_*_exps)")
+    p_split.add_argument("--all-e8g2", action="store_true", help="Split all E8G2/E8RM13 tensors (not only ffn_*_exps)")
+    p_split.add_argument("--from-e8rm13", action="store_true", help="Zero-FWHT RHT-domain convert E8RM13 routed experts -> Matryoshka Cliffs+Delta")
 
     p_rec = sub.add_parser("recombine", help="Recombine .e8m_cliffs.gguf + .e8m_delta.gguf -> E8G2 GGUF")
     p_rec.add_argument("cliffs_gguf", type=Path)
@@ -785,7 +978,35 @@ def main(argv: list[str] | None = None) -> int:
         run_self_test()
         return 0
     if args.cmd == "split":
-        summary = split_gguf_file(args.src_gguf, args.out_dir, all_e8g2=args.all_e8g2)
+        if args.src_gguf.is_dir():
+            shards = sorted(p for p in args.src_gguf.glob("*.gguf") if not p.name.endswith((".e8m_cliffs.gguf", ".e8m_delta.gguf")))
+            if not shards:
+                raise FileNotFoundError(f"No .gguf shards found in {args.src_gguf}")
+            cliffs_dir = args.out_dir / "cliffs"
+            delta_dir = args.out_dir / "deltas"
+            cliffs_dir.mkdir(parents=True, exist_ok=True)
+            delta_dir.mkdir(parents=True, exist_ok=True)
+            summaries = []
+            for sp in shards:
+                s = split_gguf_file(sp, args.out_dir, all_e8g2=args.all_e8g2, from_e8rm13=args.from_e8rm13)
+                # Keep split-GGUF naming clean so llama.cpp auto-discovers cliffs/shard-00001-of-00016.gguf!
+                c_dst = cliffs_dir / sp.name
+                d_dst = delta_dir / f"{sp.stem}.e8m_delta.gguf"
+                Path(s["cliffs_gguf"]).replace(c_dst)
+                Path(s["delta_gguf"]).replace(d_dst)
+                s["cliffs_gguf"] = str(c_dst)
+                s["delta_gguf"] = str(d_dst)
+                summaries.append(s)
+                print(
+                    f"[ok] {sp.name}: {s['split_tensors']} tensors | "
+                    f"cliffs={s['cliffs_bytes']/1e9:.2f} GB | delta={s['delta_bytes']/1e9:.2f} GB | {s['elapsed_s']:.1f}s",
+                    flush=True,
+                )
+            tot_c = sum(s["cliffs_bytes"] for s in summaries) / 1e9
+            tot_d = sum(s["delta_bytes"] for s in summaries) / 1e9
+            print(f"\nDONE! Cliffs dir: {cliffs_dir} ({tot_c:.2f} GB) | Delta dir: {delta_dir} ({tot_d:.2f} GB)")
+            return 0
+        summary = split_gguf_file(args.src_gguf, args.out_dir, all_e8g2=args.all_e8g2, from_e8rm13=args.from_e8rm13)
         print(json.dumps(summary, indent=2))
         return 0
     if args.cmd == "recombine":

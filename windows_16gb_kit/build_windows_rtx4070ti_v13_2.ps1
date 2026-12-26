@@ -27,7 +27,7 @@ $RuntimeDir = Join-Path $RepoRoot "runtime"
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot "llama-cpp-e8g2-win" }
 $PinnedCommit = "98c03e148c97f481373e906b16e7d29e02933613"
 
-Write-Host "=== GeoTier v13.2 Windows 11 Build (RTX 4070 Ti SUPER sm_$CudaArch) ===" -ForegroundColor Cyan
+Write-Host "=== GeoTier v13.4 Windows 11 Build (RTX 4070 Ti SUPER sm_$CudaArch) ===" -ForegroundColor Cyan
 
 foreach ($tool in @("git", "python", "cmake", "nvcc")) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
@@ -48,7 +48,7 @@ if (-not (Test-Path (Join-Path $OutDir ".git"))) {
     git -C $OutDir clean -fd -q
 }
 
-Write-Host "[2/4] Applying GeoTier v13.2 patch stack (35 scripts, incl. Win32 Direct I/O + Rotate-Once + MMQ fixes + DSpark cum_p_min)..." -ForegroundColor Yellow
+Write-Host "[2/4] Applying GeoTier v13.4 patch stack (38 scripts, incl. Multi-Layer Prefetch + Rank-Split Matryoshka-E8 + E8M_CLIFFS CUDA/AVX-512 + Rotate-Once + DSpark cum_p_min)..." -ForegroundColor Yellow
 Copy-Item (Join-Path $RuntimeDir "ggml-e8g2-cb.h") (Join-Path $OutDir "ggml\src\ggml-e8g2-cb.h") -Force
 Copy-Item (Join-Path $RuntimeDir "e8g2_cb.h")      (Join-Path $OutDir "ggml\src\ggml-metal\kernels\e8g2_cb.h") -Force
 Copy-Item (Join-Path $RuntimeDir "e8g2_cb.h")      (Join-Path $OutDir "ggml\src\ggml-cuda\e8g2_cb.h") -Force
@@ -57,7 +57,8 @@ $Patches = @(
     "apply_e8g2_core_cpu.py", "apply_e8g2_gpu.py", "apply_e8g2_gguf_py.py",
     "apply_geotier_nucleus.py", "apply_geotier_batch_consensus.py", "apply_geotier_prefetch_telemetry.py",
     "apply_geotier_vram_cache.py", "apply_geotier_2tier_cache.py", "apply_geotier_prefetch.py",
-    "apply_geotier_cache_consensus.py", "apply_geotier_hotpin.py", "apply_geotier_iouring.py",
+    "apply_geotier_cache_consensus.py", "apply_geotier_multilookahead.py",
+    "apply_geotier_hotpin.py", "apply_geotier_iouring.py",
     "apply_geotier_target_mass.py", "apply_geotier_vram_hotpin.py",
     "apply_e8rm13_core_cpu.py", "apply_e8rm13_gpu.py", "apply_e8rm13_tiled_v12_2.py",
     "apply_geotier_v11_large_batch_rs.py",
@@ -69,7 +70,8 @@ $Patches = @(
     "apply_cuda_situ_resmix_v12_13.py", "apply_matryoshka_e8.py",
     "apply_geotier_v13_1_mmq.py", "apply_geotier_v13_2_prerot.py",
     "apply_geotier_v13_2_dspark_cump.py", "apply_matryoshka_e8_runtime_v13_1.py",
-    "apply_geotier_sticky_router.py", "apply_e8m_cliffs_cuda_v13_3.py"
+    "apply_geotier_sticky_router.py", "apply_e8m_cliffs_cuda_v13_3.py",
+    "apply_matryoshka_rank_split_v13_4.py"
 )
 
 foreach ($p in $Patches) {
@@ -110,4 +112,4 @@ if (-not (Test-Path $TestBin)) { $TestBin = Join-Path $BuildDir "bin\test-quanti
 & $TestBin
 if ($LASTEXITCODE -ne 0) { throw "test-quantize-fns failed" }
 
-Write-Host "`nSUCCESS! GeoTier v13.2 Windows CUDA binaries ready in: $(Split-Path $TestBin)" -ForegroundColor Green
+Write-Host "`nSUCCESS! GeoTier v13.4 Windows CUDA binaries ready in: $(Split-Path $TestBin)" -ForegroundColor Green

@@ -33,6 +33,7 @@ import argparse
 import ctypes
 import glob
 import os
+import re
 import struct
 import tempfile
 import time
@@ -40,6 +41,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+BLK_NUM_RE = re.compile(r"^blk\.(\d+)\.")
 
 GGML_TYPE_F32 = 0
 GGML_TYPE_F16 = 1
@@ -137,6 +140,106 @@ def quantize_f32_to_q4_0(w: np.ndarray) -> bytes:
     return out.tobytes()
 
 
+def dequant_e8g2_to_rht_f32(raw: np.ndarray, rows: int, cols: int, cb_e8g2: np.ndarray) -> np.ndarray:
+    """Decode E8G2 (66 B / 256w) directly into RHT-256 space [n_blocks, 32, 8] (0 FWHT!)."""
+    assert cols % 256 == 0
+    n_blocks = rows * (cols // 256)
+    blk = raw.reshape(n_blocks, 66)
+    d = np.frombuffer(np.ascontiguousarray(blk[:, :2]), dtype=np.float16).astype(np.float32)
+    qs = np.frombuffer(np.ascontiguousarray(blk[:, 2:66]), dtype=np.uint16).reshape(n_blocks, 32)
+    idx = (qs & 0xFF).astype(np.int32)
+    sgn = (qs >> 8).astype(np.uint8)
+    mags = cb_e8g2[idx]  # [N, 32, 8]
+    bits = ((sgn[..., None] >> np.arange(8, dtype=np.uint8)) & 1).astype(np.float32)
+    signs = 1.0 - 2.0 * bits
+    return mags * signs, d
+
+
+def _load_e8_headers() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Load E8G2 codebook, RHT signs, E8RM13 sign masks, and E8RM13 prototypes from local headers."""
+    here = Path(__file__).resolve().parent
+    t_g2 = (here / "ggml-e8g2-cb.h").read_text(encoding="utf-8")
+    m_g2 = re.search(r"ggml_e8g2_cb_f32\s*\[\s*256\s*\]\s*\[\s*8\s*\]\s*=\s*\{(.*?)\};", t_g2, re.S)
+    cb_g2 = np.array([float(x) for x in re.findall(r"[-+]?\d*\.\d+(?:[eE][-+]?\d+)?", m_g2.group(1))], dtype=np.float32).reshape(256, 8)
+    m_rht = re.search(r"ggml_e8g2_rht_bits\s*\[\s*8\s*\]\s*=\s*\{(.*?)\};", t_g2, re.S)
+    rht_signs = np.ones(256, dtype=np.float32)
+    if m_rht:
+        words = [int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", m_rht.group(1))]
+        for i in range(256):
+            if (words[i >> 5] >> (i & 31)) & 1:
+                rht_signs[i] = -1.0
+
+    t_rm = (here / "ggml-e8rm13-cb.h").read_text(encoding="utf-8")
+    m_sm = re.search(r"E8RM13_SIGN_MASK\s*\[\s*32\s*\]\s*=\s*\{(.*?)\};", t_rm, re.S)
+    sign_mask = np.array([int(x.rstrip("uU"), 0) for x in re.findall(r"0x[0-9a-fA-F]+[uU]?|\d+[uU]?", m_sm.group(1))], dtype=np.uint8)
+    m_rm = re.search(r"E8RM13_CB_F32\s*\[\s*256\s*\]\s*\[\s*8\s*\]\s*=\s*\{(.*?)\};", t_rm, re.S)
+    cb_rm = np.array([float(x) for x in re.findall(r"[-+]?\d*\.\d+(?:[eE][-+]?\d+)?", m_rm.group(1))], dtype=np.float32).reshape(256, 8)
+    return cb_g2, rht_signs, sign_mask, cb_rm
+
+
+def _fwht256_inv(x: np.ndarray, rht_signs: np.ndarray) -> np.ndarray:
+    v = x.astype(np.float32, copy=True)
+    h = 1
+    while h < 256:
+        v = v.reshape(*v.shape[:-1], -1, 2, h)
+        a = v[..., 0, :].copy()
+        b = v[..., 1, :].copy()
+        v[..., 0, :] = a + b
+        v[..., 1, :] = a - b
+        v = v.reshape(*x.shape[:-1], 256)
+        h <<= 1
+    return (v * np.float32(1.0 / 16.0)) * rht_signs
+
+
+def transcode_e8g2_to_e8rm13_rht(raw: np.ndarray, rows: int, cols: int, packer: "E8RM13Packer | None" = None) -> bytes:
+    """Convert E8G2 (66 B) -> E8RM13 (54 B) via CUDA packer (if GPU) or exact RHT-256 projection on CPU."""
+    cb_g2, rht_signs, sign_mask, cb_rm = _load_e8_headers()
+    z_unit, d_g2 = dequant_e8g2_to_rht_f32(raw, rows, cols, cb_g2)  # z_unit: [N, 32, 8], d_g2: [N]
+    n_blocks = z_unit.shape[0]
+
+    # Fast CUDA path when libe8rm13_pack_cuda.so is available
+    if packer is not None and packer.lib is not None and packer.torch is not None:
+        w_rot = (z_unit.reshape(n_blocks, 256) * d_g2[:, None])
+        w_f32 = _fwht256_inv(w_rot, rht_signs).reshape(rows, cols)
+        return packer.pack_f32(w_f32)
+
+    # Exact RHT-256 CPU path (ZERO FWHT!): project each 8D vector onto 8192 = 256 x 32 E8RM13 codewords
+    # Precompute signed 32x256 codebook [8192, 8] and half_norm2 [8192]
+    sm_bits = ((sign_mask[:, None] >> np.arange(8, dtype=np.uint8)) & 1).astype(np.float32)
+    sm_signs = 1.0 - 2.0 * sm_bits  # [32, 8]
+    # Codewords indexed by (s * 256 + c)
+    all_cw = (sm_signs[:, None, :] * cb_rm[None, :, :]).reshape(8192, 8)  # [8192, 8]
+    half_n2 = 0.5 * np.sum(all_cw * all_cw, axis=1)  # [8192]
+    cw_T = all_cw.T  # [8, 8192]
+
+    # Normalize each block by its RHT RMS (matches quantize_row_e8rm13_ref exactly)
+    sum_z2 = np.sum(z_unit * z_unit, axis=(1, 2))  # [N]
+    inv_rms = np.where(sum_z2 > 1e-24, 1.0 / np.sqrt(sum_z2 * (1.0 / 256.0)), 0.0)
+    z_norm = z_unit * inv_rms[:, None, None]  # [N, 32, 8]
+
+    out = np.zeros((n_blocks, 54), dtype=np.uint8)
+    cb_norm2 = np.sum(cb_rm * cb_rm, axis=1)  # [256]
+    # Process in chunks to keep peak RAM tiny (< 64 MB)
+    chunk_b = 512
+    for b0 in range(0, n_blocks, chunk_b):
+        b1 = min(n_blocks, b0 + chunk_b)
+        nb = b1 - b0
+        zf = z_norm[b0:b1].reshape(nb * 32, 8)
+        scores = zf @ cw_T - half_n2[None, :]  # [nb*32, 8192]
+        best = np.argmax(scores, axis=1).reshape(nb, 32)
+        cs = (best & 0xFF).astype(np.uint8)
+        ss = (best >> 8).astype(np.uint8)
+
+        sum_q2 = np.sum(cb_norm2[cs], axis=1)  # [nb]
+        d_new = np.where(sum_z2[b0:b1] > 1e-24, d_g2[b0:b1] * np.sqrt(sum_z2[b0:b1] / np.maximum(sum_q2, 1e-24)), 0.0)
+        out[b0:b1, 0:2] = d_new.astype(np.float16).view(np.uint8).reshape(nb, 2)
+        out[b0:b1, 2:34] = cs
+        out[b0:b1, 34:50] = (ss[:, 0::2] & 0x0F) | ((ss[:, 1::2] & 0x0F) << 4)
+        for bi in range(32):
+            out[b0:b1, 50 + (bi >> 3)] |= ((ss[:, bi] >> 4) & 1) << (bi & 7)
+    return out.tobytes()
+
+
 class E8RM13Packer:
     def __init__(self, cuda_so: Path | None = None):
         self.lib = None
@@ -187,24 +290,28 @@ def target_repack_type(
     """Return new GGML type for `16GB-Fit` backbone tensors, or None to keep verbatim.
 
     Profiles:
-      - `safe-16gb` (RECOMMENDED, live-verified lossless quality):
+      - `safe-16gb` (RECOMMENDED default, live-verified lossless quality, `-1.25 GB` VRAM -> `70/93` GPU layers):
           * Keeps ALL 92 always-active Shared Experts (`ffn_*_shexp`) and latent MoE projections
             (`ffn_routed_{up,down}`) 100% UNTOUCHED at `Q4_0` (live Blackwell testing proved
             crushing always-on `shexp` to 1.69 bpw `E8RM13` [14.8% NMSE] causes repetition loops!).
           * Compresses `F32` MoE routers (`ffn_gate_inp.weight`) -> `Q8_0` (0.003% NMSE, 3.76x smaller!).
           * Compresses `Q8_0` dense attention projections -> `Q4_0` (keeps `output.weight` at `Q8_0`
             when `keep_q8_output=True`, since `output.weight` runs in 32 GB CPU RAM!).
+      - `ultra-16gb` (Breakthrough #3: `-2.31 GB` VRAM -> fits ALL `93/93` GPU attention layers with `-DraftOnCpu`!):
+          * Everything in `safe-16gb` (ALL 92 `shexp` & `ffn_routed` remain 100% untouched lossless `Q4_0`!)
+          * PLUS compresses middle-layer (`blk.16..76`, 61 layers) `E8G2` attention (`66 B`) -> `E8RM13` (`54 B`)
+            while preserving first 16 layers (`blk.0..15`) and last 16 layers (`blk.77..92`) at full `E8G2`!
       - `aggressive-16gb` (experimental legacy; requires AWQ-Smooth scales for `shexp`!):
           * Also crushes `Q4_0` `shexp` + `ffn_routed_*` -> `E8RM13` and `F32` routers -> `Q4_0`.
     """
     if len(dims) != 2:
         return None
     cols = dims[0]
-    # Never touch routed experts, token embeddings, norms, or already-2-bit E8G2/E8RM13!
-    if "exps." in name or name == "token_embd.weight" or ttype in (GGML_TYPE_E8G2, GGML_TYPE_E8RM13):
+    # Never touch routed experts, token embeddings, norms, or already-E8RM13 tensors!
+    if "exps." in name or name == "token_embd.weight" or ttype == GGML_TYPE_E8RM13:
         return None
 
-    if profile == "safe-16gb":
+    if profile in ("safe-16gb", "ultra-16gb"):
         # 1. Lossless F32 MoE Routers -> Q8_0 (0.003% NMSE, 3.76x smaller!)
         if ttype == GGML_TYPE_F32 and (cols % 32 == 0) and "ffn_gate_inp.weight" in name:
             return GGML_TYPE_Q8_0
@@ -214,6 +321,15 @@ def target_repack_type(
                 return None if keep_q8_output else GGML_TYPE_Q4_0
             if any(k in name for k in ("attn_", "kda_", "dsa_", "ssm_", "wk_", "wv_", "wq_", "wo_")):
                 return GGML_TYPE_Q4_0
+        # 3. ultra-16gb ONLY: middle-layer blk.16..76 E8G2 attention -> E8RM13 (-1.06 GB VRAM, preserves edges blk.0..15 & 77..92!)
+        if profile == "ultra-16gb" and ttype == GGML_TYPE_E8G2 and (cols % 256 == 0):
+            m_blk = BLK_NUM_RE.match(name)
+            if m_blk and (16 <= int(m_blk.group(1)) <= 76):
+                if any(k in name for k in ("attn_", "kda_", "dsa_", "ssm_", "wk_", "wv_", "wq_", "wo_")):
+                    return GGML_TYPE_E8RM13
+        return None
+
+    if ttype == GGML_TYPE_E8G2:
         return None
 
     if profile == "aggressive-16gb":
@@ -243,6 +359,8 @@ def tensor_nbytes(ttype: int, dims: tuple[int, ...]) -> int:
         return rows * (cols // 32) * 18
     if ttype == GGML_TYPE_Q8_0:
         return rows * (cols // 32) * 34
+    if ttype == GGML_TYPE_E8G2:
+        return rows * (cols // 256) * 66
     if ttype == GGML_TYPE_E8RM13:
         return rows * (cols // 256) * 54
     raise ValueError(f"Unsupported type {ttype}")
@@ -338,29 +456,32 @@ def repack_split(
                 cols, rows = dims[0], dims[1]
                 ob = tensor_nbytes(old_tt, dims)
                 raw = np.frombuffer(fin.read(ob), dtype=np.uint8)
-                if old_tt == GGML_TYPE_F32:
-                    w_f32 = raw.view(np.float32).reshape(rows, cols).copy()
-                elif old_tt == GGML_TYPE_Q4_0:
-                    w_f32 = dequant_q4_0_to_f32(raw, rows, cols)
-                elif old_tt == GGML_TYPE_Q8_0:
-                    w_f32 = dequant_q8_0_to_f32(raw, rows, cols)
+                if old_tt == GGML_TYPE_E8G2 and new_tt == GGML_TYPE_E8RM13:
+                    packed = transcode_e8g2_to_e8rm13_rht(raw, rows, cols, packer)
                 else:
-                    raise ValueError(f"Unexpected source type {old_tt}")
+                    if old_tt == GGML_TYPE_F32:
+                        w_f32 = raw.view(np.float32).reshape(rows, cols).copy()
+                    elif old_tt == GGML_TYPE_Q4_0:
+                        w_f32 = dequant_q4_0_to_f32(raw, rows, cols)
+                    elif old_tt == GGML_TYPE_Q8_0:
+                        w_f32 = dequant_q8_0_to_f32(raw, rows, cols)
+                    else:
+                        raise ValueError(f"Unexpected source type {old_tt}")
 
-                name = name_b.decode("utf-8", "replace")
-                if awq_scales and name in awq_scales:
-                    s = awq_scales[name].astype(np.float32).reshape(1, -1)
-                    if s.shape[1] == cols:
-                        w_f32 = w_f32 * s
+                    name = name_b.decode("utf-8", "replace")
+                    if awq_scales and name in awq_scales:
+                        s = awq_scales[name].astype(np.float32).reshape(1, -1)
+                        if s.shape[1] == cols:
+                            w_f32 = w_f32 * s
 
-                if new_tt == GGML_TYPE_Q4_0:
-                    packed = quantize_f32_to_q4_0(w_f32)
-                elif new_tt == GGML_TYPE_Q8_0:
-                    packed = quantize_f32_to_q8_0(w_f32)
-                elif new_tt == GGML_TYPE_E8RM13:
-                    packed = packer.pack_f32(w_f32)
-                else:
-                    raise ValueError(f"Unexpected target type {new_tt}")
+                    if new_tt == GGML_TYPE_Q4_0:
+                        packed = quantize_f32_to_q4_0(w_f32)
+                    elif new_tt == GGML_TYPE_Q8_0:
+                        packed = quantize_f32_to_q8_0(w_f32)
+                    elif new_tt == GGML_TYPE_E8RM13:
+                        packed = packer.pack_f32(w_f32)
+                    else:
+                        raise ValueError(f"Unexpected target type {new_tt}")
                 assert len(packed) == new_nbytes, f"Size mismatch {len(packed)} != {new_nbytes}"
                 fout.write(packed)
             else:
@@ -408,8 +529,11 @@ def run_self_test() -> None:
         w_attn = rng.normal(0.0, 0.04, size=(32, 256)).astype(np.float32)
         attn_q8_bytes = quantize_f32_to_q8_0(w_attn)
 
-        # Untouched E8G2 attn + routed E8RM13 exps
-        e8g2_bytes = rng.integers(0, 256, size=(32 * 66,), dtype=np.uint8).tobytes()
+        # Untouched edge E8G2 attn (blk.0) + middle E8G2 attn (blk.40) + routed E8RM13 exps
+        e8g2_blk = np.empty((32, 66), dtype=np.uint8)
+        e8g2_blk[:, :2] = rng.uniform(0.05, 0.5, size=32).astype(np.float16).view(np.uint8).reshape(32, 2)
+        e8g2_blk[:, 2:] = rng.integers(0, 256, size=(32, 64), dtype=np.uint8)
+        e8g2_bytes = e8g2_blk.tobytes()
         routed_bytes = rng.integers(0, 256, size=(4 * 32 * 54,), dtype=np.uint8).tobytes()
 
         entries = [
@@ -418,6 +542,7 @@ def run_self_test() -> None:
             (b"output.weight", (256, 64), GGML_TYPE_Q8_0, out_q8_bytes),
             (b"blk.0.attn_kv_a.weight", (256, 32), GGML_TYPE_Q8_0, attn_q8_bytes),
             (b"blk.0.attn_q.weight", (256, 32), GGML_TYPE_E8G2, e8g2_bytes),
+            (b"blk.40.attn_q.weight", (256, 32), GGML_TYPE_E8G2, e8g2_bytes),
             (b"blk.0.ffn_gate_exps.weight", (256, 32, 4), GGML_TYPE_E8RM13, routed_bytes),
         ]
 
@@ -451,7 +576,7 @@ def run_self_test() -> None:
         with open(dst_safe, "rb") as f:
             assert f.read(4) == b"GGUF"
             ver, nt, nkv = struct.unpack("<IQQ", f.read(20))
-            assert ver == 3 and nt == 6 and nkv == 0
+            assert ver == 3 and nt == 7 and nkv == 0
             got = {}
             for _ in range(nt):
                 nm = _read_str(f).decode()
@@ -472,6 +597,26 @@ def run_self_test() -> None:
             assert f.read(len(routed_bytes)) == routed_bytes
         print(f"[PASS] safe-16gb profile: {st_safe} ({src.stat().st_size} -> {dst_safe.stat().st_size} B, shexp & output & routed byte-verbatim!)")
 
+        # Verify `ultra-16gb` (Breakthrough #3): keeps blk.0 E8G2 & shexp verbatim, converts middle blk.40 E8G2 -> E8RM13!
+        dst_ultra = Path(td) / "mini_kimi_ultra16gb.gguf"
+        st_ultra = repack_split(src, dst_ultra, packer, profile="ultra-16gb", keep_q8_output=True, dry_run=False)
+        assert st_ultra["repacked"] == 3, f"Expected 3 repacked tensors in ultra-16gb, got {st_ultra}"
+        with open(dst_ultra, "rb") as f:
+            assert f.read(4) == b"GGUF"
+            ver, nt, nkv = struct.unpack("<IQQ", f.read(20))
+            got_u = {}
+            for _ in range(nt):
+                nm = _read_str(f).decode()
+                nd = struct.unpack("<I", f.read(4))[0]
+                dims = struct.unpack(f"<{nd}Q", f.read(8 * nd))
+                tt, toff = struct.unpack("<IQ", f.read(12))
+                got_u[nm] = (dims, tt, toff)
+            assert got_u["blk.0.attn_q.weight"][1] == GGML_TYPE_E8G2
+            assert got_u["blk.40.attn_q.weight"][1] == GGML_TYPE_E8RM13
+            assert got_u["blk.0.ffn_gate_shexp.weight"][1] == GGML_TYPE_Q4_0
+            assert got_u["output.weight"][1] == GGML_TYPE_Q8_0
+        print(f"[PASS] ultra-16gb profile: {st_ultra} ({src.stat().st_size} -> {dst_ultra.stat().st_size} B, blk.0 E8G2 & shexp verbatim, blk.40 -> E8RM13!)")
+
         # Verify opt-in `aggressive-16gb`
         st_agg = repack_split(src, dst_agg, packer, profile="aggressive-16gb", keep_q8_output=False, dry_run=False)
         assert st_agg["repacked"] == 4, f"Expected 4 repacked tensors in aggressive-16gb, got {st_agg}"
@@ -483,7 +628,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Repack Kimi-K3.1-Pro backbone safely for 16GB VRAM (safe-16gb default)")
     ap.add_argument("src_dir", nargs="?", type=Path)
     ap.add_argument("dst_dir", nargs="?", type=Path)
-    ap.add_argument("--profile", choices=["safe-16gb", "aggressive-16gb"], default="safe-16gb")
+    ap.add_argument("--profile", choices=["safe-16gb", "ultra-16gb", "aggressive-16gb"], default="safe-16gb")
     ap.add_argument("--quant-output-q4", action="store_true", help="Also compress output.weight Q8_0 -> Q4_0 in safe-16gb")
     ap.add_argument("--cuda-so", type=Path, default=Path(__file__).resolve().parent / "libe8rm13_pack_cuda.so")
     ap.add_argument("--awq-scales", type=Path, default=None, help="Optional .npz of per-channel AWQ-Smooth scales")

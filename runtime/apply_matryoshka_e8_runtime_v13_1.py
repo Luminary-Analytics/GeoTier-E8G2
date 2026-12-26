@@ -1007,21 +1007,54 @@ def apply(repo: Path) -> None:
         guard="const bool is_matryoshka = (mloc != nullptr",
     )
 
-    # Also fire async Delta prefetch during Layer il+1 LookaheadPrefetch!
-    replace_once(
-        cache_cpp,
-        old="                    reader->start_prefetch(cold_ranges);",
-        new="                    if (m_store.enabled() && !nl.m_deltas.empty()) {\n"
-            "                        for (const auto & item : ordered) {\n"
-            "                            for (const auto * dloc : nl.m_deltas) {\n"
-            "                                if (dloc) { m_store.prefetch_async(dloc, item.second); }\n"
-            "                            }\n"
-            "                        }\n"
-            "                    } else {\n"
-            "                        reader->start_prefetch(cold_ranges);\n"
-            "                    }",
-        guard="if (m_store.enabled() && !nl.m_deltas.empty())",
-    )
+    # Also fire async Delta prefetch during LookaheadPrefetch (supports both MultiLookahead L+1..L+D AND 1-layer L+1)!
+    cache_txt = cache_cpp.read_text(encoding="utf-8")
+    if "if (m_store.enabled() && !nl.m_deltas.empty())" in cache_txt:
+        print(f"[skip] {cache_cpp.name} already contains Matryoshka lookahead prefetch hook")
+    elif "GeoTier-MultiLookahead:" in cache_txt:
+        replace_once(
+            cache_cpp,
+            old="""                for (const auto & item : ordered) {
+                    const int32_t e = item.second;
+                    for (const ggml_tensor * w : nl.experts) {
+                        if (w != nullptr && w->data != nullptr && !pins.has(w)) {
+                            const size_t esz = w->nb[2];
+                            cold_ranges.push_back({ (const uint8_t *) w->data + (size_t) e * esz, esz });
+                        }
+                    }
+                }""",
+            new="""                for (const auto & item : ordered) {
+                    const int32_t e = item.second;
+                    if (m_store.enabled() && !nl.m_deltas.empty()) {
+                        for (const auto * dloc : nl.m_deltas) {
+                            if (dloc) { m_store.prefetch_async(dloc, e); }
+                        }
+                    } else {
+                        for (const ggml_tensor * w : nl.experts) {
+                            if (w != nullptr && w->data != nullptr && !pins.has(w)) {
+                                const size_t esz = w->nb[2];
+                                cold_ranges.push_back({ (const uint8_t *) w->data + (size_t) e * esz, esz });
+                            }
+                        }
+                    }
+                }""",
+            guard="if (m_store.enabled() && !nl.m_deltas.empty())",
+        )
+    else:
+        replace_once(
+            cache_cpp,
+            old="                    reader->start_prefetch(cold_ranges);",
+            new="                    if (m_store.enabled() && !nl.m_deltas.empty()) {\n"
+                "                        for (const auto & item : ordered) {\n"
+                "                            for (const auto * dloc : nl.m_deltas) {\n"
+                "                                if (dloc) { m_store.prefetch_async(dloc, item.second); }\n"
+                "                            }\n"
+                "                        }\n"
+                "                    } else {\n"
+                "                        reader->start_prefetch(cold_ranges);\n"
+                "                    }",
+            guard="if (m_store.enabled() && !nl.m_deltas.empty())",
+        )
 
     # In Matryoshka Self-Spec Draft Mode: attach lightweight prefetch tap on slot_map, then return skip()
     # so ggml_mul_mat_id executes directly on RAM-resident E8M_CLIFFS (0% SSD/Optane I/O!) while copy()

@@ -68,6 +68,9 @@ fi
 if [[ -f "${RUNTIME_DIR}/apply_geotier_cache_consensus.py" ]]; then
   python3 "${RUNTIME_DIR}/apply_geotier_cache_consensus.py" "${OUT_DIR}"
 fi
+if [[ -f "${RUNTIME_DIR}/apply_geotier_multilookahead.py" ]]; then
+  python3 "${RUNTIME_DIR}/apply_geotier_multilookahead.py" "${OUT_DIR}"
+fi
 if [[ -f "${RUNTIME_DIR}/apply_geotier_hotpin.py" ]]; then
   python3 "${RUNTIME_DIR}/apply_geotier_hotpin.py" "${OUT_DIR}"
 fi
@@ -103,7 +106,8 @@ for s in \
   apply_geotier_v13_2_dspark_cump.py \
   apply_matryoshka_e8_runtime_v13_1.py \
   apply_geotier_sticky_router.py \
-  apply_e8m_cliffs_cuda_v13_3.py; do
+  apply_e8m_cliffs_cuda_v13_3.py \
+  apply_matryoshka_rank_split_v13_4.py; do
   if [[ -f "${RUNTIME_DIR}/${s}" ]]; then
     python3 "${RUNTIME_DIR}/${s}" "${OUT_DIR}"
   fi
