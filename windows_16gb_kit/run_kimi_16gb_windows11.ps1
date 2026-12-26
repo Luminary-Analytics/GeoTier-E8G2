@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  WDDM-Safe 16 GB VRAM / 32 GB RAM Windows 11 Launcher for Kimi-K3.1-Pro on DESKTOP-DUBDKEI
+  WDDM-Safe 16 GB VRAM / 32 GB RAM Windows 11 Launcher for Kimi-K3.1-Pro
   (RTX 4070 Ti SUPER 16 GB, Ryzen 5 7600X, 32 GB DDR5, NVMe SSD).
 
 .DESCRIPTION

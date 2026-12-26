@@ -4,7 +4,7 @@ GeoTier v13.3 Tiered Mixed-Bit + 192E Carver (`repack_kimi_tiered_192e_mixedbit.
 
 Combines our three verified compression breakthroughs into ONE consumer-grade
 ~95 GB SSD / <= 14.2 GB VRAM Kimi-K3.1-Pro artifact for 16 GB VRAM + 32 GB RAM PCs
-(e.g. DESKTOP-DUBDKEI: RTX 4070 Ti SUPER 16 GB, Ryzen 5 7600X, 32 GB RAM, Win 11):
+(e.g. RTX 4070 Ti SUPER 16 GB, Ryzen 5 7600X, 32 GB RAM, Win 11):
 
   1. Expert Carving (`896E` or `336E` -> `192E` / `224E` via router activation frequency map):
      - Slices `blk.*.ffn_{gate,up,down}_exps.weight` along expert axis (dim 2)
@@ -223,7 +223,7 @@ def run_self_test() -> None:
         assert carved[out_i * bpe : (out_i + 1) * bpe] == fake[src_i * bpe : (src_i + 1) * bpe]
     print(f"[PASS] Zero-dequant expert carve slice: {n_src}E -> {n_keep}E ({len(fake)} -> {len(carved)} B, exact bit match)")
 
-    # 3. Verify DESKTOP-DUBDKEI (RTX 4070 Ti SUPER 16 GB + 32 GB RAM) 93-layer consumer budget
+    # 3. Verify 16 GB Consumer PC (RTX 4070 Ti SUPER 16 GB + 32 GB RAM) 93-layer budget
     for n_exp, hot_l in [(336, 92), (192, 92), (192, 31)]:
         rep = compute_kimi_consumer_budget(n_experts=n_exp, hot_layers=hot_l)
         print(f"[BUDGET] {n_exp}E (hot={hot_l}L E8RM13 / cold={92-hot_l}L E8M_CLIFFS): "

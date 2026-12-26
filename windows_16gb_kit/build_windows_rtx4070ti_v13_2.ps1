@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-command native Windows 11 CUDA build of GeoTier v13.2 for DESKTOP-DUBDKEI
+  One-command native Windows 11 CUDA build of GeoTier v13.3 for 16 GB Ada GPUs
   (NVIDIA GeForce RTX 4070 Ti SUPER 16 GB sm_89, AMD Ryzen 5 7600X, 32 GB RAM).
 
 .DESCRIPTION
