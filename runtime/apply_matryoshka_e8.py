@@ -277,6 +277,68 @@ void ggml_vec_dot_e8m_cliffs_f32_wht(int n, float * GGML_RESTRICT s, size_t bs, 
         }
         sumf += d * (float) vaddvq_s32(vaddq_s32(acc0, acc1));
     }
+#elif defined(__AVX512BW__) && defined(__AVX512VL__)
+    const __m512i zero512 = _mm512_setzero_si512();
+    const __m512i ones8   = _mm512_set1_epi8(1);
+    const __m512i ones16  = _mm512_set1_epi16(1);
+    for (int ib = 0; ib < nb; ++ib) {
+        const float d = GGML_FP16_TO_FP32(x[ib].d) * GGML_E8M_CB_RMS * y[ib].d;
+        const uint8_t * sgn = x[ib].sgn;
+        const int8_t  * yp  = y[ib].qs;
+        __m512i acc16_0 = _mm512_setzero_si512();
+        __m512i acc16_1 = _mm512_setzero_si512();
+        for (int b = 0; b < 32; b += 16) {
+            uint64_t m0, m1;
+            memcpy(&m0, sgn + b + 0, 8);
+            memcpy(&m1, sgn + b + 8, 8);
+            const __m512i y0  = _mm512_loadu_si512((const void *) (yp + b * 8 +  0));
+            const __m512i y1  = _mm512_loadu_si512((const void *) (yp + b * 8 + 64));
+            const __m512i sy0 = _mm512_mask_sub_epi8(y0, (__mmask64) m0, zero512, y0);
+            const __m512i sy1 = _mm512_mask_sub_epi8(y1, (__mmask64) m1, zero512, y1);
+            acc16_0 = _mm512_add_epi16(acc16_0, _mm512_maddubs_epi16(ones8, sy0));
+            acc16_1 = _mm512_add_epi16(acc16_1, _mm512_maddubs_epi16(ones8, sy1));
+        }
+        const __m512i acc32 = _mm512_madd_epi16(_mm512_add_epi16(acc16_0, acc16_1), ones16);
+        const __m256i s8 = _mm256_add_epi32(_mm512_castsi512_si256(acc32), _mm512_extracti64x4_epi64(acc32, 1));
+        const __m128i s4 = _mm_add_epi32(_mm256_castsi256_si128(s8), _mm256_extracti128_si256(s8, 1));
+        const __m128i s2 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
+        const __m128i s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, _MM_SHUFFLE(2, 3, 0, 1)));
+        sumf += d * (float) _mm_cvtsi128_si32(s1);
+    }
+#elif defined(__AVX2__)
+    const __m256i shuf_b = _mm256_setr_epi8(
+        0,0,0,0,0,0,0,0, 1,1,1,1,1,1,1,1,
+        2,2,2,2,2,2,2,2, 3,3,3,3,3,3,3,3);
+    const __m256i bit_m  = _mm256_set1_epi64x((long long) 0x8040201008040201ULL);
+    const __m256i ones8  = _mm256_set1_epi8(1);
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    for (int ib = 0; ib < nb; ++ib) {
+        const float d = GGML_FP16_TO_FP32(x[ib].d) * GGML_E8M_CB_RMS * y[ib].d;
+        const uint8_t * sgn = x[ib].sgn;
+        const int8_t  * yp  = y[ib].qs;
+        __m256i acc16_0 = _mm256_setzero_si256();
+        __m256i acc16_1 = _mm256_setzero_si256();
+        for (int b = 0; b < 32; b += 8) {
+            uint32_t m0, m1;
+            memcpy(&m0, sgn + b + 0, 4);
+            memcpy(&m1, sgn + b + 4, 4);
+            const __m256i b0  = _mm256_shuffle_epi8(_mm256_set1_epi32((int) m0), shuf_b);
+            const __m256i b1  = _mm256_shuffle_epi8(_mm256_set1_epi32((int) m1), shuf_b);
+            const __m256i sg0 = _mm256_or_si256(_mm256_cmpeq_epi8(_mm256_and_si256(b0, bit_m), bit_m), ones8);
+            const __m256i sg1 = _mm256_or_si256(_mm256_cmpeq_epi8(_mm256_and_si256(b1, bit_m), bit_m), ones8);
+            const __m256i sy0 = _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *) (yp + b * 8 +  0)), sg0);
+            const __m256i sy1 = _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *) (yp + b * 8 + 32)), sg1);
+            acc16_0 = _mm256_add_epi16(acc16_0, _mm256_maddubs_epi16(ones8, sy0));
+            acc16_1 = _mm256_add_epi16(acc16_1, _mm256_maddubs_epi16(ones8, sy1));
+        }
+        const __m256i acc32 = _mm256_madd_epi16(_mm256_add_epi16(acc16_0, acc16_1), ones16);
+        const __m128i hi = _mm256_extracti128_si256(acc32, 1);
+        const __m128i lo = _mm256_castsi256_si128(acc32);
+        const __m128i s4 = _mm_add_epi32(lo, hi);
+        const __m128i s2 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
+        const __m128i s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, _MM_SHUFFLE(2, 3, 0, 1)));
+        sumf += d * (float) _mm_cvtsi128_si32(s1);
+    }
 #else
     for (int ib = 0; ib < nb; ++ib) {
         const float d = GGML_FP16_TO_FP32(x[ib].d) * GGML_E8M_CB_RMS * y[ib].d;

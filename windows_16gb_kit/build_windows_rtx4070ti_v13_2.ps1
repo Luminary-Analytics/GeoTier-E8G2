@@ -17,7 +17,8 @@
 param(
     [string]$CudaArch = "89",
     [int]$Jobs = 12,
-    [string]$OutDir = ""
+    [string]$OutDir = "",
+    [switch]$Zen4Avx512   # Enable native AVX-512BW/VL/VNNI for AMD Zen 4 (Ryzen 5 7600X)
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,13 +80,23 @@ foreach ($p in $Patches) {
     }
 }
 
-Write-Host "[3/4] Configuring & building CUDA sm_$CudaArch binaries (-j $Jobs)..." -ForegroundColor Yellow
+Write-Host "[3/4] Configuring & building CUDA sm_$CudaArch + x86_64 SIMD binaries (-j $Jobs)..." -ForegroundColor Yellow
 $BuildDir = Join-Path $OutDir "build"
-cmake -S $OutDir -B $BuildDir `
-  -DCMAKE_BUILD_TYPE=Release `
-  -DLLAMA_BUILD_TESTS=ON `
-  -DGGML_CUDA=ON `
-  "-DCMAKE_CUDA_ARCHITECTURES=$CudaArch"
+$CmakeArgs = @(
+    "-S", $OutDir, "-B", $BuildDir,
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DLLAMA_BUILD_TESTS=ON",
+    "-DGGML_CUDA=ON",
+    "-DCMAKE_CUDA_ARCHITECTURES=$CudaArch",
+    "-DGGML_AVX2=ON",
+    "-DGGML_FMA=ON",
+    "-DGGML_F16C=ON"
+)
+if ($Zen4Avx512) {
+    Write-Host "  Enabling native Zen 4 AVX-512BW/VL/VNNI SIMD kernels!" -ForegroundColor Green
+    $CmakeArgs += @("-DGGML_AVX512=ON", "-DGGML_AVX512_VBMI=ON", "-DGGML_AVX512_VNNI=ON")
+}
+& cmake @CmakeArgs
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 
 cmake --build $BuildDir --config Release `

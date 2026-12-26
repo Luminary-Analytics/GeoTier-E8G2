@@ -14,8 +14,10 @@ Open **x64 Native Tools Command Prompt for VS 2022** (with CUDA 12.8+ and Python
 ```powershell
 git clone https://github.com/Luminary-Analytics/GeoTier-E8G2.git
 cd GeoTier-E8G2
-powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\build_windows_rtx4070ti_v13_2.ps1
+powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\build_windows_rtx4070ti_v13_2.ps1 -Zen4Avx512
 ```
+
+*(Pass `-Zen4Avx512` on AMD Ryzen 7000/9000 Zen 4/5 CPUs like `DESKTOP-DUBDKEI`'s Ryzen 5 7600X to unlock native 512-bit AVX-512BW zero-LUT `E8M_CLIFFS` + AVX2 `E8RM13`/`E8G2` SIMD kernels; omit `-Zen4Avx512` for portable AVX2.)*
 
 This applies all 36 `GeoTier v13.2+` patches — including Steve Heller's `e8g2_rotate_once` + `E8RM13` Rotate-Once (`81/81` bit-identical), `LLAMA_DSPARK_CUM_P_MIN=0.36`, native CUDA `E8M_CLIFFS` (`1.0625 bpw`, zero-LUT mixed-bit tier), the `fusion.cu` & `e8rm13.cu` MMQ fixes, and Win32 `FILE_FLAG_NO_BUFFERING` / `OVERLAPPED` I/O — and verifies `test-quantize-fns.exe`.
 
