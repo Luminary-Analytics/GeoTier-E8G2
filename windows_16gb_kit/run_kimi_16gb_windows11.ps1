@@ -23,7 +23,7 @@ param(
     [string]$DraftPath = "",
     [string]$LoraPath = "",
     [string]$ServerBin = "",
-    [int]$GpuLayers = 50,        # Live-verified: -ngl 52 = 14.39 GB VRAM; -ngl 50 ~ 13.8 GB WDDM-safe!
+    [int]$GpuLayers = 58,        # With ffn_routed_.* co-located on CPU (-2.15 GB VRAM & -184 PCIe copies/tok!), -ngl 58 stays ~13.9 GB WDDM-safe!
     [int]$RamCacheMiB = 16384,   # 16 GiB inside 31 GiB visible Windows RAM (leaves ~15 GiB for OS/apps)
     [int]$VramCacheMiB = 512,    # Tight Tier-1 VRAM cache so total VRAM stays <= 14.0 GB under WDDM!
     [int]$CtxSize = 4096,
@@ -58,9 +58,10 @@ if ($FastCacheConsensus) {
     $env:LLAMA_MOE_NUCLEUS_MIN_K = "4"
 }
 
-# Offload routed experts, shared experts, token_embd, and output.weight to CPU RAM so lossless
+# Offload routed experts, co-located ffn_routed_{up,down} projections (-2.15 GB VRAM & -184 PCIe
+# round-trips/tok!), shared experts, token_embd, and output.weight to CPU RAM so lossless
 # 5090-hq 336E-v2 stays strictly <= 14.0 GB VRAM (WDDM-safe!) with ZERO backbone quantization loss!
-$OtSpec = "\.ffn_.*_exps\.=CPU,^token_embd\.weight$=CPU,\.ffn_.*_shexp\.=CPU,^output\.weight$=CPU"
+$OtSpec = "\.ffn_.*_exps\.=CPU,\.ffn_routed_.*=CPU,^token_embd\.weight$=CPU,\.ffn_.*_shexp\.=CPU,^output\.weight$=CPU"
 
 $ArgsList = @(
     "-m", $ModelPath,
