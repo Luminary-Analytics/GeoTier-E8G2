@@ -198,10 +198,24 @@ struct matryoshka_delta_store {
     std::vector<std::thread>                      pf_workers;
     bool                                          pf_stop        = false;
 
-    // Reusable per-upload scratch buffers (avoid per-expert heap churn)
-    std::mutex                                    scratch_mtx;
-    std::vector<uint8_t>                          delta_scratch;
-    std::vector<uint8_t>                          recomb_scratch;
+    // Parallel 16-thread I/O + recombination worker pool (eliminates serial QD1 pread bottleneck!)
+    struct io_job {
+        const tensor_loc * loc;
+        int32_t            expert_id;
+        const uint8_t *    cliffs_ptr;
+        uint8_t *          out_e8g2;
+    };
+    std::vector<std::thread>                      io_workers;
+    std::mutex                                    io_mtx;
+    std::condition_variable                       io_cv;
+    std::condition_variable                       io_done_cv;
+    const io_job *                                io_batch_ptr   = nullptr;
+    size_t                                        io_batch_total = 0;
+    std::atomic<size_t>                           io_next_idx    { 0 };
+    std::atomic<size_t>                           io_done_cnt    { 0 };
+    std::atomic<int>                              io_batch_ok    { 1 };
+    uint64_t                                      io_batch_gen   = 0;
+    bool                                          io_stop        = false;
 
     // Telemetry
     std::atomic<size_t> stat_recomb_experts { 0 };
@@ -373,15 +387,25 @@ struct matryoshka_delta_store {
         // Estimate ~4 MiB per Kimi 32B expert delta -> 512 MiB holds ~128 prefetched experts
         pf_max_entries = pf_mib > 0 ? std::max<size_t>(16, pf_mib / 4) : 0;
         if (pf_max_entries > 0) {
-            const int n_pf = 4;
+            const int n_pf = 8;
             for (int i = 0; i < n_pf; ++i) {
                 pf_workers.emplace_back([this]() { pf_loop(); });
             }
         }
 
+        // Launch parallel NVMe/Optane batch reader + recombination pool (default 16 threads, matches moe_cache_reader!)
+        int n_io = 16;
+        if (const char * eio = getenv("LLAMA_MATRYOSHKA_IO_THREADS")) {
+            int v = atoi(eio);
+            if (v >= 1 && v <= 64) { n_io = v; }
+        }
+        for (int i = 0; i < n_io; ++i) {
+            io_workers.emplace_back([this]() { io_loop(); });
+        }
+
         g_matryoshka_delta_ready.store(1, std::memory_order_release);
-        LLAMA_LOG_INFO("matryoshka_e8: mounted %zu delta shard(s) (%zu E8M_DELTA tensors, io=%s, pf_ring=%zu MiB)\n",
-                       dfiles.size(), tmap.size(), dfiles[0].use_mmap ? (dfiles[0].is_dax ? "optane-dax-mmap" : "mmap") : "direct-io", pf_mib);
+        LLAMA_LOG_INFO("matryoshka_e8: mounted %zu delta shard(s) (%zu E8M_DELTA tensors, io=%s, io_threads=%d, pf_ring=%zu MiB)\n",
+                       dfiles.size(), tmap.size(), dfiles[0].use_mmap ? (dfiles[0].is_dax ? "optane-dax-mmap" : "mmap") : "direct-io", n_io, pf_mib);
         return true;
     }
 
@@ -515,8 +539,8 @@ struct matryoshka_delta_store {
         }
     }
 
-    // Read 32 B Delta (from prefetch ring or Optane/NVMe) and recombine bit-exact with RAM 34 B CliffsNotes -> 66 B E8G2!
-    bool fetch_and_recombine(const tensor_loc * loc, int32_t expert_id, const uint8_t * cliffs_exp_ptr, uint8_t * out_e8g2) {
+    // Thread-safe single-expert fetch + recombine using caller's thread-local scratch buffer (ZERO lock contention!)
+    bool fetch_and_recombine_tls(const tensor_loc * loc, int32_t expert_id, const uint8_t * cliffs_exp_ptr, uint8_t * out_e8g2, std::vector<uint8_t> & tls_scratch) {
         const uint64_t key = make_delta_key(loc, expert_id);
         bool hit = false;
         {
@@ -532,21 +556,88 @@ struct matryoshka_delta_store {
             stat_pf_hits.fetch_add(1, std::memory_order_relaxed);
         } else {
             stat_pf_misses.fetch_add(1, std::memory_order_relaxed);
-            std::lock_guard<std::mutex> slk(scratch_mtx);
-            if (delta_scratch.size() < loc->expert_delta_sz) {
-                delta_scratch.resize(loc->expert_delta_sz);
+            if (tls_scratch.size() < loc->expert_delta_sz) {
+                tls_scratch.resize(loc->expert_delta_sz);
             }
-            if (!read_delta_raw(loc, expert_id, delta_scratch.data())) {
+            if (!read_delta_raw(loc, expert_id, tls_scratch.data())) {
                 return false;
             }
-            matryoshka_recombine_blocks_e8g2(cliffs_exp_ptr, delta_scratch.data(), out_e8g2, loc->n_blocks_per_exp);
+            matryoshka_recombine_blocks_e8g2(cliffs_exp_ptr, tls_scratch.data(), out_e8g2, loc->n_blocks_per_exp);
         }
         stat_recomb_experts.fetch_add(1, std::memory_order_relaxed);
         stat_recomb_bytes.fetch_add(loc->expert_delta_sz, std::memory_order_relaxed);
         return true;
     }
 
+    void io_loop() {
+        std::vector<uint8_t> tls_scratch;
+        uint64_t seen_gen = 0;
+        while (true) {
+            {
+                std::unique_lock<std::mutex> lk(io_mtx);
+                io_cv.wait(lk, [&]() { return io_stop || io_batch_gen != seen_gen; });
+                if (io_stop) { return; }
+                seen_gen = io_batch_gen;
+            }
+            while (true) {
+                const size_t idx = io_next_idx.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= io_batch_total) { break; }
+                const io_job & j = io_batch_ptr[idx];
+                if (!fetch_and_recombine_tls(j.loc, j.expert_id, j.cliffs_ptr, j.out_e8g2, tls_scratch)) {
+                    io_batch_ok.store(0, std::memory_order_relaxed);
+                }
+                if (io_done_cnt.fetch_add(1, std::memory_order_acq_rel) + 1 == io_batch_total) {
+                    std::lock_guard<std::mutex> lk(io_mtx);
+                    io_done_cv.notify_one();
+                }
+            }
+        }
+    }
+
+    // Parallel QD16 batch fetch + bit-exact recombination across all layer fills!
+    bool fetch_and_recombine_batch(const std::vector<io_job> & jobs) {
+        if (jobs.empty()) { return true; }
+        if (jobs.size() == 1 || io_workers.empty()) {
+            std::vector<uint8_t> tls;
+            for (const auto & j : jobs) {
+                if (!fetch_and_recombine_tls(j.loc, j.expert_id, j.cliffs_ptr, j.out_e8g2, tls)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        {
+            std::lock_guard<std::mutex> lk(io_mtx);
+            io_batch_ptr   = jobs.data();
+            io_batch_total = jobs.size();
+            io_next_idx.store(0, std::memory_order_relaxed);
+            io_done_cnt.store(0, std::memory_order_relaxed);
+            io_batch_ok.store(1, std::memory_order_relaxed);
+            ++io_batch_gen;
+        }
+        io_cv.notify_all();
+        {
+            std::unique_lock<std::mutex> lk(io_mtx);
+            io_done_cv.wait(lk, [&]() { return io_done_cnt.load(std::memory_order_acquire) >= io_batch_total; });
+        }
+        return io_batch_ok.load(std::memory_order_relaxed) != 0;
+    }
+
+    // Read 32 B Delta (from prefetch ring or Optane/NVMe) and recombine bit-exact with RAM 34 B CliffsNotes -> 66 B E8G2!
+    bool fetch_and_recombine(const tensor_loc * loc, int32_t expert_id, const uint8_t * cliffs_exp_ptr, uint8_t * out_e8g2) {
+        thread_local std::vector<uint8_t> tls_scratch;
+        return fetch_and_recombine_tls(loc, expert_id, cliffs_exp_ptr, out_e8g2, tls_scratch);
+    }
+
     ~matryoshka_delta_store() {
+        {
+            std::lock_guard<std::mutex> lk(io_mtx);
+            io_stop = true;
+        }
+        io_cv.notify_all();
+        for (auto & th : io_workers) {
+            if (th.joinable()) { th.join(); }
+        }
         {
             std::lock_guard<std::mutex> lk(pf_mtx);
             pf_stop = true;
@@ -940,7 +1031,7 @@ def apply(repo: Path) -> None:
         guard="l.m_deltas.resize(l.experts.size(), nullptr);",
     )
 
-    # Upload path: bit-exact 34 B RAM CliffsNotes + 32 B Optane/NVMe Delta -> 66 B E8G2 DMA into GPU bank!
+    # Upload path: parallel 16-thread 34 B RAM CliffsNotes + 32 B Optane/NVMe Delta -> 66 B E8G2 async DMA!
     replace_once(
         cache_cpp,
         old="""        for (size_t ip = 0; ip < l.experts.size(); ++ip) {
@@ -964,7 +1055,58 @@ def apply(repo: Path) -> None:
                     }
                 }
                 bytes += n*expert_size;""",
-        new="""        for (size_t ip = 0; ip < l.experts.size(); ++ip) {
+        new="""        // Pre-pass: gather ALL Matryoshka-E8 fills across gate/up/down into ONE 16-thread parallel NVMe+recombine batch!
+        std::vector<matryoshka_delta_store::io_job> m_jobs;
+        struct m_dma_run { ggml_tensor * bank; size_t dst_off; size_t buf_off; size_t nbytes; };
+        std::vector<m_dma_run> m_dmas;
+        size_t m_total_buf = 0;
+        if (m_store.enabled() && !fills.empty()) {
+            for (size_t ip = 0; ip < l.experts.size(); ++ip) {
+                const ggml_tensor * w = l.experts[ip];
+                ggml_tensor * bank    = g.banks[ip];
+                const auto * mloc     = (ip < l.m_deltas.size()) ? l.m_deltas[ip] : nullptr;
+                if (mloc != nullptr && bank->type == GGML_TYPE_E8G2 && w->type == GGML_TYPE_E8M_CLIFFS) {
+                    m_total_buf += fills.size() * bank->nb[2];
+                }
+            }
+            if (m_total_buf > 0) {
+                if (m_upload_buf.size() < m_total_buf) {
+                    m_upload_buf.resize(m_total_buf);
+                }
+                m_jobs.reserve(fills.size() * l.experts.size());
+                size_t cur_off = 0;
+                for (size_t ip = 0; ip < l.experts.size(); ++ip) {
+                    const ggml_tensor * w = l.experts[ip];
+                    ggml_tensor * bank    = g.banks[ip];
+                    const auto * mloc     = (ip < l.m_deltas.size()) ? l.m_deltas[ip] : nullptr;
+                    if (mloc == nullptr || bank->type != GGML_TYPE_E8G2 || w->type != GGML_TYPE_E8M_CLIFFS) {
+                        continue;
+                    }
+                    const size_t expert_size = bank->nb[2];
+                    for (size_t i = 0; i < fills.size();) {
+                        size_t n = 1;
+                        while (i + n < fills.size() && fills[i + n].expert == fills[i].expert + (int32_t) n && fills[i + n].slot == fills[i].slot + (int32_t) n) {
+                            n++;
+                        }
+                        const size_t run_off = cur_off;
+                        for (size_t j = 0; j < n; ++j) {
+                            const int32_t eid = fills[i + j].expert;
+                            const uint8_t * cptr = (const uint8_t *) w->data + (size_t) eid * w->nb[2];
+                            m_jobs.push_back({ mloc, eid, cptr, m_upload_buf.data() + cur_off });
+                            cur_off += expert_size;
+                        }
+                        m_dmas.push_back({ bank, fills[i].slot * expert_size, run_off, n * expert_size });
+                        i += n;
+                    }
+                }
+                if (m_store.fetch_and_recombine_batch(m_jobs)) {
+                    for (const auto & run : m_dmas) {
+                        ggml_backend_tensor_set_async(backend, run.bank, m_upload_buf.data() + run.buf_off, run.dst_off, run.nbytes);
+                    }
+                }
+            }
+        }
+        for (size_t ip = 0; ip < l.experts.size(); ++ip) {
             const ggml_tensor * w    = l.experts[ip];
             ggml_tensor       * bank = g.banks[ip];
             const auto * mloc        = (ip < l.m_deltas.size()) ? l.m_deltas[ip] : nullptr;
@@ -977,22 +1119,7 @@ def apply(repo: Path) -> None:
                     n++;
                 }
                 if (is_matryoshka) {
-                    const size_t need_bytes = n * expert_size;
-                    if (m_upload_buf.size() < need_bytes) {
-                        m_upload_buf.resize(need_bytes);
-                    }
-                    bool ok_recomb = true;
-                    for (size_t j = 0; j < n; ++j) {
-                        const int32_t eid = fills[i + j].expert;
-                        const uint8_t * cptr = (const uint8_t *) w->data + (size_t) eid * w->nb[2];
-                        if (!m_store.fetch_and_recombine(mloc, eid, cptr, m_upload_buf.data() + j * expert_size)) {
-                            ok_recomb = false;
-                            break;
-                        }
-                    }
-                    if (ok_recomb) {
-                        ggml_backend_tensor_set(bank, m_upload_buf.data(), fills[i].slot * expert_size, need_bytes);
-                    }
+                    // Already read + recombined in parallel 16-thread batch and queued via async DMA above!
                 } else if (!g.host) {
                     read_upload(w, fills[i].expert*expert_size, bank, fills[i].slot*expert_size, n*expert_size);
                 } else {
