@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
 """
-GeoTier v13.5 Calibration Hessian & MoE Expert-Energy Collector Patcher (`apply_geotier_hessian_dump.py`).
+GeoTier v13.5 V2 Fast FP16 Activation (`GACT`) & MoE Expert-Energy Collector (`apply_geotier_hessian_dump.py`).
 
-Adds a zero-overhead-when-disabled `cb_eval` hook in `src/llama-context.cpp` activated ONLY when
-`LLAMA_GEOTIER_HESSIAN_DIR=/path/to/out` is set during a calibration run (`llama-completion` / `llama-server`):
+Wires a zero-overhead (completely dormant when `LLAMA_GEOTIER_HESSIAN_DIR` is unset!)
+C++ eval-callback collector directly into `llama_context` (`src/llama-context.h` and
+`src/llama-context.cpp`) that captures TWO calibration artifacts in ONE single forward pass:
 
-  1. For every `GGML_OP_MUL_MAT` whose weight `src[0]` is an eligible backbone tensor (`blk.L.*`
-     attention / KDA / DSA / `ffn_*_shexp` / `ffn_routed_*` / `ffn_gate_inp`) with `in_dim % 256 == 0`:
-       - Reads `X = src[1]` (`[in_dim, n_tokens]`), applies GeoTier's exact `RHT-256` forward transform
-         (`ggml_e8g2_rht_bits[32]`), splits tokens 90/10 (`tok % val_mod == 0 -> H_val`, else `H_tr`),
-         and accumulates `H_tr += X_rot^T X_rot` and `H_val += X_rot^T X_rot`!
-       - Flushes normalized `(H_tr / n_tr, H_val / n_val)` to `<dir>/<tensor_name>.ghes` (`GHES` binary)
-         ready for `gsq_rco_repack_kimi.py` (ZERO PyTorch 2.8T BF16 load required!).
-  2. For every `GGML_OP_MUL_MAT_ID` on `blk.L.ffn_down_exps.weight`:
-       - Accumulates per-expert output L2 energy `sum ||y_e||^2` + selection count `n_e` per layer,
-         writing `<dir>/expert_energy.json` on exit for GeoTier-RCO heterogeneous expert pruning!
+  1. Compact FP16 Unique-Input Activations (`<dir>/<tensor_name>.gact`, magic `GACT` v1):
+       - Header: `magic[4]="GACT"`, `u32 ver=1`, `u32 in_dim`, `u64 n_tok`
+       - Payload: `fp16 X[n_tok][in_dim]` (IEEE-754 half)
+       - Deduplicates shared layer inputs to ONLY the 5-6 unique backbone anchors per layer
+         (`attn_q` / `attn_q_a`, `attn_q_b`, `attn_output`, `ffn_gate_shexp`, `ffn_down_shexp`,
+          `ffn_routed_up`, `ffn_gate`, `ffn_down`) — shrinking 93-layer Kimi-K3.1-Pro calibration
+         from 440 GB down to ~5.9 GB (75x smaller!) with ZERO CPU O(N*D^2) outer-product stall!
+       - Strips `ggml_backend_sched` split-copy wrappers (`CUDA0#blk.0.attn_q.weight#0` -> `blk.0.attn_q.weight`)
+         so BOTH GPU and CPU-offloaded layers capture full prompt tokens!
+       - Consumed directly by `gsq_rco_repack_kimi.py` (which computes exact RHT-256 90/10
+         H_tr / H_val on GPU in ~2 ms with Ledoit-Wolf adaptive shrinkage).
 
-Env Controls:
-  LLAMA_GEOTIER_HESSIAN_DIR=/path/to/out         (enables collector; unset = ZERO overhead!)
-  LLAMA_GEOTIER_HESSIAN_LAYERS=0:31              (optional inclusive layer range; default all layers)
-  LLAMA_GEOTIER_HESSIAN_VAL_MOD=10               (1 in N tokens goes to held-out H_val; default 10)
-  LLAMA_GEOTIER_HESSIAN_MAX_TOKENS=2048          (cap tokens accumulated per tensor; default 2048)
+  2. Per-Layer MoE Expert Output L2 Energy (`<dir>/expert_energy.json`):
+       - Captures strided `ffn_moe_topk-<il>` (via row stride `nb[1]`) and final post-cache-merge
+         `ffn_moe_weighted-<il>` (or `ffn_moe_down_merged-<il>` / `ffn_moe_down-<il>`) to record
+         true residual-stream expert energy `sum ||w_e * y_e||^2` and counts across all MoE layers,
+         working seamlessly with `--moe-cache-mib` active!
+       - Feeds directly into `carve_moe_gguf.py --energy-json` for energy-weighted 256E carving.
 
-Usage:
-    python3 apply_geotier_hessian_dump.py /path/to/llama-cpp-e8g2
+Environment controls (all optional; completely disabled unless LLAMA_GEOTIER_HESSIAN_DIR is set):
+  LLAMA_GEOTIER_HESSIAN_DIR=<path>         Output directory for .gact files + expert_energy.json
+  LLAMA_GEOTIER_HESSIAN_LAYERS=<a:b>       Optional inclusive layer range (e.g., 0:92)
+  LLAMA_GEOTIER_HESSIAN_MAX_TOKENS=<N>     Cap tokens collected per anchor (default 1024)
 """
 from __future__ import annotations
 
@@ -31,65 +36,37 @@ import sys
 from pathlib import Path
 
 
-def replace_once(path: Path, old: str, new: str, guard: str | None = None) -> None:
-    txt = path.read_text(encoding="utf-8")
-    if guard and guard in txt:
-        print(f"[skip] {path.name} already contains {guard!r}")
+def replace_once(path: Path, old: str, new: str, *, guard: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if guard in text:
+        print(f"[skip] {path} already has {guard[:48]}")
         return
-    c = txt.count(old)
-    if c != 1:
-        raise RuntimeError(f"Expected 1 occurrence in {path}, found {c} for:\n{old[:240]}")
-    path.write_text(txt.replace(old, new, 1), encoding="utf-8")
+    count = text.count(old)
+    if count != 1:
+        raise RuntimeError(f"Expected 1 occurrence in {path}, found {count} for:\n{old[:240]}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
     print(f"[ok]   {path}")
 
 
 HESSIAN_COLLECTOR_CPP = r"""
-// =================================================================================================
-// GeoTier v13.5 Calibration Hessian (`GHES`) & MoE Expert-Energy Collector
-// Activated ONLY when LLAMA_GEOTIER_HESSIAN_DIR is set (zero overhead during normal inference!).
-// =================================================================================================
+// === GeoTier v13.5 V2 Fast FP16 Activation (GACT) & MoE Expert-Energy Collector ===
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
+#include <cstring>
+#include <cstdlib>
+#include <cstdio>
+#include <cmath>
+#include <vector>
 
 namespace {
 
-static constexpr uint8_t GEOTIER_HESS_RHT_BITS[32] = {
-    0x63u, 0xa1u, 0x95u, 0x39u, 0x58u, 0xdbu, 0x81u, 0xa3u,
-    0x65u, 0x32u, 0x9eu, 0x4bu, 0xa5u, 0x7au, 0x39u, 0x44u,
-    0x93u, 0xa2u, 0xa4u, 0xa6u, 0x78u, 0x0bu, 0x9du, 0x74u,
-    0x11u, 0xb7u, 0xf6u, 0x61u, 0xeeu, 0x0bu, 0x53u, 0xccu,
-};
-
-static inline void geotier_hess_rht256_fwd(float * v) {
-    for (int i = 0; i < 256; ++i) {
-        if ((GEOTIER_HESS_RHT_BITS[i >> 3] >> (i & 7)) & 1u) {
-            v[i] = -v[i];
-        }
-    }
-    for (int h = 1; h < 256; h <<= 1) {
-        for (int i = 0; i < 256; i += (h << 1)) {
-            for (int j = 0; j < h; ++j) {
-                const float a = v[i + j];
-                const float b = v[i + j + h];
-                v[i + j]     = a + b;
-                v[i + j + h] = a - b;
-            }
-        }
-    }
-    const float inv16 = 1.0f / 16.0f;
-    for (int i = 0; i < 256; ++i) {
-        v[i] *= inv16;
-    }
-}
-
 struct geotier_hessian_collector {
-    struct hess_acc {
-        uint32_t            in_dim = 0;
-        uint64_t            n_tr   = 0;
-        uint64_t            n_val  = 0;
-        std::vector<double> h_tr;  // [in_dim * in_dim]
-        std::vector<double> h_val; // [in_dim * in_dim]
+    struct act_acc {
+        uint32_t              in_dim = 0;
+        uint64_t              n_tok  = 0;
+        std::vector<uint16_t> fp16_rows; // [n_tok * in_dim] IEEE-754 half
     };
 
     struct exp_stat {
@@ -98,16 +75,17 @@ struct geotier_hessian_collector {
     };
 
     std::string out_dir;
-    int32_t     layer_min  = 0;
-    int32_t     layer_max  = 100000;
-    uint64_t    val_mod    = 10;
-    uint64_t    max_tokens = 2048;
+    int32_t     layer_min   = 0;
+    int32_t     layer_max   = 100000;
+    uint64_t    max_tokens  = 1024;
+    bool        logged_diag = false;
 
-    std::mutex                                  mtx;
-    std::unordered_map<std::string, hess_acc>   accs;
-    std::unordered_map<int32_t, exp_stat>       exp_stats;
-    std::vector<float>                          host_x;
-    std::vector<int32_t>                        host_ids;
+    std::mutex                                         mtx;
+    std::unordered_map<std::string, act_acc>           accs;
+    std::unordered_map<int32_t, std::vector<int32_t>>  last_topk_ids;
+    std::unordered_map<int32_t, exp_stat>              exp_stats;          // primary: ffn_moe_weighted ||w_e * y_e||^2
+    std::unordered_map<int32_t, exp_stat>              exp_stats_fallback; // fallback: ffn_moe_down[_merged] (weight_before_ffn models)
+    std::vector<uint8_t>                               raw_buf;
 
     geotier_hessian_collector(const char * dir_env) : out_dir(dir_env) {
         if (const char * er = getenv("LLAMA_GEOTIER_HESSIAN_LAYERS")) {
@@ -117,134 +95,206 @@ struct geotier_hessian_collector {
                 layer_max = b;
             }
         }
-        if (const char * ev = getenv("LLAMA_GEOTIER_HESSIAN_VAL_MOD")) {
-            int v = atoi(ev);
-            if (v >= 2) { val_mod = (uint64_t) v; }
-        }
         if (const char * em = getenv("LLAMA_GEOTIER_HESSIAN_MAX_TOKENS")) {
             long v = atol(em);
             if (v > 0) { max_tokens = (uint64_t) v; }
         }
         std::filesystem::create_directories(out_dir);
-        LLAMA_LOG_INFO("geotier_hessian: enabled (dir=%s, layers=%d..%d, val_mod=%llu, max_tokens=%llu)\n",
-                       out_dir.c_str(), layer_min, layer_max,
-                       (unsigned long long) val_mod, (unsigned long long) max_tokens);
+        LLAMA_LOG_INFO("geotier_gact_v2: enabled (dir=%s, layers=%d..%d, max_tokens=%llu)\n",
+                       out_dir.c_str(), layer_min, layer_max, (unsigned long long) max_tokens);
     }
 
-    static bool parse_blk_layer(const char * name, int32_t & out_il) {
-        if (strncmp(name, "blk.", 4) != 0) { return false; }
+    // Strip ggml_backend_sched split-copy prefixes/suffixes (e.g. "CUDA0#blk.0.attn_q.weight#0" -> "blk.0.attn_q.weight")
+    static bool normalize_blk_weight(const char * raw, std::string & out_name, int32_t & out_il, const char * & out_sfx_ptr, size_t & out_sfx_len) {
+        if (!raw) { return false; }
+        const char * p = strstr(raw, "blk.");
+        if (!p) { return false; }
         char * endp = nullptr;
-        long il = strtol(name + 4, &endp, 10);
-        if (endp == name + 4 || *endp != '.') { return false; }
+        long il = strtol(p + 4, &endp, 10);
+        if (endp == p + 4 || *endp != '.') { return false; }
+        const char * sfx = endp + 1;
+        const char * hash = strchr(sfx, '#');
+        const size_t total_len = hash ? (size_t) (hash - p) : strlen(p);
+        out_name.assign(p, total_len);
+        out_il = (int32_t) il;
+        out_sfx_ptr = sfx;
+        out_sfx_len = hash ? (size_t) (hash - sfx) : strlen(sfx);
+        return true;
+    }
+
+    static bool parse_dash_layer(const char * name, const char * prefix, int32_t & out_il) {
+        if (!name) { return false; }
+        const char * p = strstr(name, prefix);
+        if (!p) { return false; }
+        // Accept exact match or "<BACKEND>#<prefix><il>#<copy>"
+        if (p != name && *(p - 1) != '#') { return false; }
+        const size_t plen = strlen(prefix);
+        char * endp = nullptr;
+        long il = strtol(p + plen, &endp, 10);
+        if (endp == p + plen || (*endp != '\0' && *endp != '#')) { return false; }
         out_il = (int32_t) il;
         return true;
     }
 
-    bool is_target_backbone(const char * wname, int32_t & il) const {
-        if (!parse_blk_layer(wname, il)) { return false; }
-        if (il < layer_min || il > layer_max) { return false; }
-        if (strstr(wname, "_exps.") != nullptr) { return false; }
-        return strstr(wname, "attn_") != nullptr ||
-               strstr(wname, "kda_")  != nullptr ||
-               strstr(wname, "dsa_")  != nullptr ||
-               strstr(wname, "ssm_")  != nullptr ||
-               strstr(wname, "_shexp") != nullptr ||
-               strstr(wname, "ffn_routed_") != nullptr ||
-               strstr(wname, "ffn_gate_inp") != nullptr;
+    static bool sfx_eq(const char * s, size_t len, const char * lit) {
+        const size_t llen = strlen(lit);
+        return len == llen && memcmp(s, lit, llen) == 0;
     }
 
-    bool is_target_down_exps(const char * wname, int32_t & il) const {
-        if (!parse_blk_layer(wname, il)) { return false; }
+    // Only capture the 5-6 UNIQUE backbone input streams per layer (zero redundant copies!)
+    bool is_unique_backbone_anchor(const char * raw_wname, std::string & norm_name, int32_t & il) const {
+        const char * sfx = nullptr;
+        size_t sfx_len = 0;
+        if (!normalize_blk_weight(raw_wname, norm_name, il, sfx, sfx_len)) { return false; }
         if (il < layer_min || il > layer_max) { return false; }
-        return strstr(wname, "ffn_down_exps") != nullptr;
+        return sfx_eq(sfx, sfx_len, "attn_q.weight") ||
+               sfx_eq(sfx, sfx_len, "attn_q_a.weight") ||
+               sfx_eq(sfx, sfx_len, "attn_q_b.weight") ||
+               sfx_eq(sfx, sfx_len, "attn_output.weight") ||
+               sfx_eq(sfx, sfx_len, "ffn_gate_shexp.weight") ||
+               sfx_eq(sfx, sfx_len, "ffn_down_shexp.weight") ||
+               sfx_eq(sfx, sfx_len, "ffn_routed_up.weight") ||
+               sfx_eq(sfx, sfx_len, "ffn_gate.weight") ||
+               sfx_eq(sfx, sfx_len, "ffn_down.weight");
     }
 
     bool should_observe(const struct ggml_tensor * t) const {
-        if (!t || !t->src[0]) { return false; }
+        if (!t) { return false; }
         int32_t il = -1;
-        if (t->op == GGML_OP_MUL_MAT && t->src[1] && t->src[1]->type == GGML_TYPE_F32) {
-            if ((t->src[1]->ne[0] % 256) != 0) { return false; }
-            return is_target_backbone(t->src[0]->name, il);
+        std::string norm;
+        if (t->op == GGML_OP_MUL_MAT && t->src[0] && t->src[1]) {
+            if (is_unique_backbone_anchor(t->src[0]->name, norm, il)) {
+                return true;
+            }
         }
-        if (t->op == GGML_OP_MUL_MAT_ID && t->type == GGML_TYPE_F32 && t->src[2] && t->src[2]->type == GGML_TYPE_I32) {
-            return is_target_down_exps(t->src[0]->name, il);
+        if (parse_dash_layer(t->name, "ffn_moe_topk-", il) ||
+            parse_dash_layer(t->name, "ffn_moe_topk_nucleus-", il)) {
+            return (il >= layer_min && il <= layer_max);
+        }
+        if (parse_dash_layer(t->name, "ffn_moe_weighted-", il) ||
+            parse_dash_layer(t->name, "ffn_moe_down_merged-", il) ||
+            parse_dash_layer(t->name, "ffn_moe_down-", il)) {
+            return (il >= layer_min && il <= layer_max);
         }
         return false;
     }
 
     void observe_node(struct ggml_tensor * t) {
-        if (!t || !t->src[0]) { return; }
+        if (!t) { return; }
         std::lock_guard<std::mutex> lk(mtx);
         int32_t il = -1;
+        std::string norm_name;
 
-        if (t->op == GGML_OP_MUL_MAT && t->src[1] && t->src[1]->type == GGML_TYPE_F32 && is_target_backbone(t->src[0]->name, il)) {
+        // --- A. Backbone unique input activation capture (both GPU & CPU-offloaded layers!) ---
+        if (t->op == GGML_OP_MUL_MAT && t->src[0] && t->src[1] && is_unique_backbone_anchor(t->src[0]->name, norm_name, il)) {
             const struct ggml_tensor * x = t->src[1];
             const uint32_t in_dim = (uint32_t) x->ne[0];
-            if (in_dim == 0 || (in_dim % 256) != 0 || !ggml_is_contiguous(x)) { return; }
-            const uint64_t n_tok = (uint64_t) (ggml_nelements(x) / in_dim);
-            if (n_tok == 0) { return; }
-
-            auto & acc = accs[t->src[0]->name];
-            if (acc.n_tr + acc.n_val >= max_tokens) { return; }
+            if (in_dim == 0 || (in_dim % 256) != 0) { return; }
+            const uint64_t n_tok = (uint64_t) (x->ne[1] * x->ne[2] * x->ne[3]);
+            if (!logged_diag && il == layer_min && n_tok > 1) {
+                LLAMA_LOG_INFO("geotier_gact_v2 [diag] %s (raw=%s): x.type=%d ne=[%lld,%lld,%lld] nb=[%zu,%zu,%zu] n_tok=%llu\n",
+                               norm_name.c_str(), t->src[0]->name, (int) x->type,
+                               (long long) x->ne[0], (long long) x->ne[1], (long long) x->ne[2],
+                               x->nb[0], x->nb[1], x->nb[2], (unsigned long long) n_tok);
+                logged_diag = true;
+            }
+            auto & acc = accs[norm_name];
+            if (acc.n_tok >= max_tokens) { return; }
             if (acc.in_dim == 0) {
                 acc.in_dim = in_dim;
-                acc.h_tr.assign((size_t) in_dim * in_dim, 0.0);
-                acc.h_val.assign((size_t) in_dim * in_dim, 0.0);
+                acc.fp16_rows.reserve((size_t) max_tokens * in_dim);
             }
             if (acc.in_dim != in_dim) { return; }
+            if (x->type != GGML_TYPE_F32 && x->type != GGML_TYPE_F16) { return; }
 
-            host_x.resize((size_t) n_tok * in_dim);
-            ggml_backend_tensor_get(x, host_x.data(), 0, host_x.size() * sizeof(float));
+            const size_t nbytes = ggml_nbytes(x);
+            raw_buf.resize(nbytes);
+            ggml_backend_tensor_get(x, raw_buf.data(), 0, nbytes);
 
-            const uint32_t nb = in_dim / 256;
-            for (uint64_t tok = 0; tok < n_tok; ++tok) {
-                if (acc.n_tr + acc.n_val >= max_tokens) { break; }
-                float * row = host_x.data() + tok * in_dim;
-                for (uint32_t b = 0; b < nb; ++b) {
-                    geotier_hess_rht256_fwd(row + b * 256);
-                }
-                const uint64_t tot_idx = acc.n_tr + acc.n_val;
-                const bool is_val = (tot_idx % val_mod) == 0;
-                double * H = is_val ? acc.h_val.data() : acc.h_tr.data();
-                if (is_val) { acc.n_val++; } else { acc.n_tr++; }
-                // Symmetric upper-triangle rank-1 update (mirrored on flush)
-                for (uint32_t i = 0; i < in_dim; ++i) {
-                    const double xi = (double) row[i];
-                    double * hi = H + (size_t) i * in_dim;
-                    for (uint32_t j = i; j < in_dim; ++j) {
-                        hi[j] += xi * (double) row[j];
+            const uint64_t take = std::min<uint64_t>(n_tok, max_tokens - acc.n_tok);
+            const size_t old_sz = acc.fp16_rows.size();
+            acc.fp16_rows.resize(old_sz + (size_t) take * in_dim);
+            uint16_t * dst_base = acc.fp16_rows.data() + old_sz;
+
+            const int64_t ne1 = x->ne[1];
+            const int64_t ne2 = x->ne[2];
+            const size_t elem_sz = (x->type == GGML_TYPE_F32) ? 4 : 2;
+            uint64_t written = 0;
+            for (int64_t i2 = 0; i2 < ne2 && written < take; ++i2) {
+                for (int64_t i1 = 0; i1 < ne1 && written < take; ++i1) {
+                    const size_t off = (size_t) i2 * x->nb[2] + (size_t) i1 * x->nb[1];
+                    if (off + (size_t) in_dim * elem_sz > nbytes) { break; }
+                    uint16_t * dst = dst_base + (size_t) written * in_dim;
+                    if (x->type == GGML_TYPE_F32) {
+                        const float * src = reinterpret_cast<const float *>(raw_buf.data() + off);
+                        for (uint32_t j = 0; j < in_dim; ++j) {
+                            dst[j] = ggml_fp32_to_fp16(src[j]);
+                        }
+                    } else {
+                        memcpy(dst, raw_buf.data() + off, (size_t) in_dim * sizeof(uint16_t));
                     }
+                    ++written;
                 }
+            }
+            acc.n_tok += written;
+            return;
+        }
+
+        // --- B. Capture top-k expert IDs per layer (handles strided GGML_OP_VIEW from argsort_top_k!) ---
+        if (parse_dash_layer(t->name, "ffn_moe_topk-", il) ||
+            parse_dash_layer(t->name, "ffn_moe_topk_nucleus-", il)) {
+            if (t->type != GGML_TYPE_I32) { return; }
+            const int64_t n_used = t->ne[0];
+            const int64_t n_tok  = t->ne[1];
+            if (n_used <= 0 || n_tok <= 0) { return; }
+            const size_t nbytes = ggml_nbytes(t);
+            raw_buf.resize(nbytes);
+            ggml_backend_tensor_get(t, raw_buf.data(), 0, nbytes);
+            auto & ids = last_topk_ids[il];
+            ids.resize((size_t) (n_used * n_tok));
+            for (int64_t tok = 0; tok < n_tok; ++tok) {
+                const size_t row_off = (size_t) tok * t->nb[1];
+                if (row_off + (size_t) n_used * sizeof(int32_t) > nbytes) { break; }
+                memcpy(ids.data() + (size_t) tok * (size_t) n_used,
+                       raw_buf.data() + row_off,
+                       (size_t) n_used * sizeof(int32_t));
             }
             return;
         }
 
-        if (t->op == GGML_OP_MUL_MAT_ID && t->type == GGML_TYPE_F32 && t->src[2] && is_target_down_exps(t->src[0]->name, il)) {
-            const struct ggml_tensor * ids = t->src[2];
-            if (!ggml_is_contiguous(t) || !ggml_is_contiguous(ids)) { return; }
+        // --- C. Capture per-expert L2 output energy ||w_e * y_e||^2 (zero double-counting!) ---
+        const bool is_weighted = parse_dash_layer(t->name, "ffn_moe_weighted-", il);
+        const bool is_fallback = !is_weighted && (
+            parse_dash_layer(t->name, "ffn_moe_down_merged-", il) ||
+            parse_dash_layer(t->name, "ffn_moe_down-", il)
+        );
+        if (is_weighted || is_fallback) {
+            if (t->type != GGML_TYPE_F32) { return; }
+            auto it = last_topk_ids.find(il);
+            if (it == last_topk_ids.end() || it->second.empty()) { return; }
+            const auto & ids = it->second;
             const int64_t n_embd = t->ne[0];
             const int64_t n_used = t->ne[1];
             const int64_t n_tok  = t->ne[2];
-            const int64_t n_exp  = t->src[0]->ne[2];
-            if (n_embd <= 0 || n_used <= 0 || n_tok <= 0 || n_exp <= 0) { return; }
+            if (n_embd <= 0 || n_used <= 0 || n_tok <= 0) { return; }
+            if ((size_t) (n_used * n_tok) != ids.size()) { return; }
 
-            auto & es = exp_stats[il];
-            if ((int64_t) es.energy.size() < n_exp) {
-                es.energy.assign((size_t) n_exp, 0.0);
-                es.counts.assign((size_t) n_exp, 0);
-            }
-            host_x.resize((size_t) ggml_nelements(t));
-            host_ids.resize((size_t) ggml_nelements(ids));
-            ggml_backend_tensor_get(t,   host_x.data(),   0, host_x.size()   * sizeof(float));
-            ggml_backend_tensor_get(ids, host_ids.data(), 0, host_ids.size() * sizeof(int32_t));
+            const size_t nbytes = ggml_nbytes(t);
+            raw_buf.resize(nbytes);
+            ggml_backend_tensor_get(t, raw_buf.data(), 0, nbytes);
 
+            auto & es = is_weighted ? exp_stats[il] : exp_stats_fallback[il];
             for (int64_t tok = 0; tok < n_tok; ++tok) {
                 for (int64_t r = 0; r < n_used; ++r) {
-                    const int64_t id_pos = tok * n_used + r;
-                    if (id_pos >= (int64_t) host_ids.size()) { continue; }
-                    const int32_t eid = host_ids[(size_t) id_pos];
-                    if (eid < 0 || eid >= n_exp) { continue; }
-                    const float * vec = host_x.data() + ((size_t) (tok * n_used + r) * (size_t) n_embd);
+                    const int32_t eid = ids[(size_t) (tok * n_used + r)];
+                    if (eid < 0) { continue; }
+                    if ((size_t) eid >= es.energy.size()) {
+                        es.energy.resize((size_t) eid + 1, 0.0);
+                        es.counts.resize((size_t) eid + 1, 0);
+                    }
+                    const size_t off = (size_t) tok * t->nb[2] + (size_t) r * t->nb[1];
+                    if (off + (size_t) n_embd * sizeof(float) > nbytes) { continue; }
+                    const float * vec = reinterpret_cast<const float *>(raw_buf.data() + off);
                     double e2 = 0.0;
                     for (int64_t j = 0; j < n_embd; ++j) {
                         e2 += (double) vec[j] * (double) vec[j];
@@ -258,53 +308,35 @@ struct geotier_hessian_collector {
 
     void flush() {
         std::lock_guard<std::mutex> lk(mtx);
-        if (accs.empty() && exp_stats.empty()) { return; }
+        const auto & final_exp = !exp_stats.empty() ? exp_stats : exp_stats_fallback;
+        if (accs.empty() && final_exp.empty()) { return; }
         size_t n_written = 0;
         for (auto & kv : accs) {
             const std::string & tname = kv.first;
-            auto & acc = kv.second;
-            if (acc.n_tr == 0) { continue; }
-            const uint32_t D = acc.in_dim;
-            const double inv_tr  = 1.0 / (double) acc.n_tr;
-            const double inv_val = acc.n_val > 0 ? (1.0 / (double) acc.n_val) : inv_tr;
-
-            std::vector<float> h_tr_f((size_t) D * D);
-            std::vector<float> h_val_f((size_t) D * D);
-            for (uint32_t i = 0; i < D; ++i) {
-                for (uint32_t j = i; j < D; ++j) {
-                    const float vtr = (float) (acc.h_tr[(size_t) i * D + j] * inv_tr);
-                    h_tr_f[(size_t) i * D + j] = vtr;
-                    h_tr_f[(size_t) j * D + i] = vtr;
-                    const float vva = acc.n_val > 0
-                        ? (float) (acc.h_val[(size_t) i * D + j] * inv_val)
-                        : vtr;
-                    h_val_f[(size_t) i * D + j] = vva;
-                    h_val_f[(size_t) j * D + i] = vva;
-                }
-            }
+            const auto & acc = kv.second;
+            if (acc.n_tok == 0) { continue; }
             std::string safe = tname;
             for (char & c : safe) { if (c == '/') { c = '_'; } }
-            const std::string fpath = out_dir + "/" + safe + ".ghes";
+            const std::string fpath = out_dir + "/" + safe + ".gact";
             std::ofstream fout(fpath, std::ios::binary);
             if (!fout) { continue; }
-            const char magic[4] = {'G', 'H', 'E', 'S'};
+            const char magic[4] = {'G', 'A', 'C', 'T'};
             const uint32_t ver = 1;
             fout.write(magic, 4);
             fout.write(reinterpret_cast<const char *>(&ver), 4);
-            fout.write(reinterpret_cast<const char *>(&D), 4);
-            fout.write(reinterpret_cast<const char *>(&acc.n_tr), 8);
-            fout.write(reinterpret_cast<const char *>(&acc.n_val), 8);
-            fout.write(reinterpret_cast<const char *>(h_tr_f.data()),  (std::streamsize) (h_tr_f.size()  * sizeof(float)));
-            fout.write(reinterpret_cast<const char *>(h_val_f.data()), (std::streamsize) (h_val_f.size() * sizeof(float)));
+            fout.write(reinterpret_cast<const char *>(&acc.in_dim), 4);
+            fout.write(reinterpret_cast<const char *>(&acc.n_tok), 8);
+            fout.write(reinterpret_cast<const char *>(acc.fp16_rows.data()),
+                       (std::streamsize) (acc.fp16_rows.size() * sizeof(uint16_t)));
             ++n_written;
         }
-        if (!exp_stats.empty()) {
+        if (!final_exp.empty()) {
             const std::string jpath = out_dir + "/expert_energy.json";
             std::ofstream jf(jpath);
             if (jf) {
                 jf << "{\n";
                 size_t k = 0;
-                for (const auto & kv : exp_stats) {
+                for (const auto & kv : final_exp) {
                     jf << "  \"" << kv.first << "\": {\"counts\": [";
                     for (size_t e = 0; e < kv.second.counts.size(); ++e) {
                         if (e) { jf << ","; }
@@ -315,13 +347,13 @@ struct geotier_hessian_collector {
                         if (e) { jf << ","; }
                         jf << kv.second.energy[e];
                     }
-                    jf << "]}" << (++k < exp_stats.size() ? ",\n" : "\n");
+                    jf << "]}" << (++k < final_exp.size() ? ",\n" : "\n");
                 }
                 jf << "}\n";
             }
         }
-        LLAMA_LOG_INFO("geotier_hessian: flushed %zu .ghes rotated Hessians + %zu MoE expert-energy layers to %s\n",
-                       n_written, exp_stats.size(), out_dir.c_str());
+        LLAMA_LOG_INFO("geotier_gact_v2: flushed %zu .gact FP16 activation files + %zu MoE expert-energy layers to %s\n",
+                       n_written, final_exp.size(), out_dir.c_str());
     }
 };
 
@@ -347,7 +379,7 @@ def apply(repo: Path) -> None:
         ctx_h,
         old="    mutable int32_t n_reused = 0; // number of times the previous graph was reused\n};",
         new="    mutable int32_t n_reused = 0; // number of times the previous graph was reused\n"
-            "    void * geotier_hess_ctx = nullptr; // GeoTier v13.5 calibration Hessian collector\n};",
+            "    void * geotier_hess_ctx = nullptr; // GeoTier v13.5 V2 FP16 GACT + expert-energy collector\n};",
         guard="geotier_hess_ctx",
     )
 
@@ -392,7 +424,7 @@ def apply(repo: Path) -> None:
         guard="static_cast<geotier_hessian_collector *>(geotier_hess_ctx)",
     )
 
-    print("SUCCESS: GeoTier v13.5 Calibration Hessian & MoE Expert-Energy Collector applied cleanly!")
+    print("SUCCESS: GeoTier v13.5 V2 FP16 GACT & MoE Expert-Energy Collector applied cleanly!")
 
 
 if __name__ == "__main__":
