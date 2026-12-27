@@ -161,13 +161,16 @@ def _load_e8_headers() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     t_g2 = (here / "ggml-e8g2-cb.h").read_text(encoding="utf-8")
     m_g2 = re.search(r"ggml_e8g2_cb_f32\s*\[\s*256\s*\]\s*\[\s*8\s*\]\s*=\s*\{(.*?)\};", t_g2, re.S)
     cb_g2 = np.array([float(x) for x in re.findall(r"[-+]?\d*\.\d+(?:[eE][-+]?\d+)?", m_g2.group(1))], dtype=np.float32).reshape(256, 8)
-    m_rht = re.search(r"ggml_e8g2_rht_bits\s*\[\s*8\s*\]\s*=\s*\{(.*?)\};", t_g2, re.S)
+    m_rht = re.search(r"ggml_e8g2_rht_bits\s*\[\s*32\s*\]\s*=\s*\{(.*?)\};", t_g2, re.S)
+    if not m_rht:
+        raise RuntimeError("Could not find ggml_e8g2_rht_bits[32] in ggml-e8g2-cb.h")
+    rht_bytes = [int(x.rstrip("uU"), 0) for x in re.findall(r"0x[0-9a-fA-F]+[uU]?|\d+[uU]?", m_rht.group(1))]
+    if len(rht_bytes) != 32:
+        raise RuntimeError(f"Expected 32 RHT sign bytes, got {len(rht_bytes)}")
     rht_signs = np.ones(256, dtype=np.float32)
-    if m_rht:
-        words = [int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", m_rht.group(1))]
-        for i in range(256):
-            if (words[i >> 5] >> (i & 31)) & 1:
-                rht_signs[i] = -1.0
+    for i in range(256):
+        if (rht_bytes[i >> 3] >> (i & 7)) & 1:
+            rht_signs[i] = -1.0
 
     t_rm = (here / "ggml-e8rm13-cb.h").read_text(encoding="utf-8")
     m_sm = re.search(r"E8RM13_SIGN_MASK\s*\[\s*32\s*\]\s*=\s*\{(.*?)\};", t_rm, re.S)

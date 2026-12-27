@@ -71,7 +71,7 @@ $Patches = @(
     "apply_geotier_v13_1_mmq.py", "apply_geotier_v13_2_prerot.py",
     "apply_geotier_v13_2_dspark_cump.py", "apply_matryoshka_e8_runtime_v13_1.py",
     "apply_geotier_sticky_router.py", "apply_e8m_cliffs_cuda_v13_3.py",
-    "apply_matryoshka_rank_split_v13_4.py"
+    "apply_matryoshka_rank_split_v13_4.py", "apply_geotier_hessian_dump.py"
 )
 
 foreach ($p in $Patches) {

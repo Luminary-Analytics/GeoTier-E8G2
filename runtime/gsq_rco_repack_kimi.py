@@ -166,15 +166,31 @@ def candidate_formats_for_tensor(
     return None
 
 
+def load_ghes_file(path: Path, device: torch.device) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Load binary `.ghes` rotated Hessian pair dumped by `apply_geotier_hessian_dump.py`."""
+    with open(path, "rb") as f:
+        magic = f.read(4)
+        if magic != b"GHES":
+            raise ValueError(f"{path}: bad GHES magic {magic!r}")
+        ver, in_dim, n_tr, n_val = struct.unpack("<IIQQ", f.read(24))
+        assert ver == 1, f"{path}: unsupported GHES version {ver}"
+        n_f = in_dim * in_dim
+        h_tr_np = np.frombuffer(f.read(n_f * 4), dtype=np.float32).reshape(in_dim, in_dim).copy()
+        h_val_np = np.frombuffer(f.read(n_f * 4), dtype=np.float32).reshape(in_dim, in_dim).copy()
+    h_tr = torch.from_numpy(h_tr_np).to(device=device, dtype=torch.float32)
+    h_val = torch.from_numpy(h_val_np).to(device=device, dtype=torch.float32) if n_val > 0 else None
+    return h_tr, h_val
+
+
 def load_hessian_pair(hessian_dir: Path | None, tensor_name: str, in_dim: int, device: torch.device) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Load precomputed RHT-256 rotated (H_tr, H_val) for `tensor_name` from `hessian_dir` (.pt or .npz)."""
+    """Load precomputed RHT-256 rotated (H_tr, H_val) for `tensor_name` from `hessian_dir` (.ghes, .pt, or .npz)."""
     if hessian_dir is None or not hessian_dir.exists():
         return None, None
     safe = tensor_name.replace("/", "_")
-    for ext in (".pt", ".npz"):
+    for ext in (".ghes", ".pt", ".npz"):
         p = hessian_dir / f"{safe}{ext}"
         if not p.exists():
-            # Also allow layer-level shared Hessian (e.g., blk.12.attn.pt)
+            # Also allow layer-level shared Hessian (e.g., blk.12.attn.ghes)
             m = BLK_NUM_RE.match(tensor_name)
             if m:
                 kind = "shexp" if "shexp" in tensor_name else "attn"
@@ -182,7 +198,9 @@ def load_hessian_pair(hessian_dir: Path | None, tensor_name: str, in_dim: int, d
                 if p_alt.exists():
                     p = p_alt
         if p.exists():
-            if ext == ".pt":
+            if ext == ".ghes":
+                h_tr, h_val = load_ghes_file(p, device)
+            elif ext == ".pt":
                 d = torch.load(p, map_location=device, weights_only=True)
                 h_tr = d["h_rot"].to(device=device, dtype=torch.float32) if isinstance(d, dict) else d.to(device=device, dtype=torch.float32)
                 h_val = d.get("h_val", None) if isinstance(d, dict) else None
