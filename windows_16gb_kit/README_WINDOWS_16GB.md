@@ -42,35 +42,23 @@ powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_window
   -DraftOnCpu -GpuLayers 74
 ```
 
-### Mode B: Full `93/93` GPU Attention (`ultra-16gb` + `-DraftOnCpu`)
-One-time local repack (keeps ALL 92 `shexp` & `ffn_routed` 100% lossless `Q4_0`; compresses `F32→Q8_0` routers + `Q8_0→Q4_0` dense attn + middle-layer `blk.16..76` `E8G2→E8RM13` attention, saving `-2.31 GB` VRAM):
+### Mode B: Recommended `safe-16gb` + `-DraftOnCpu` (Lossless Quality, Live-Verified!)
+One-time lossless-`shexp` / lossless-`E8G2` repack (`F32→Q8_0` routers + `Q8_0→Q4_0` dense attn, saves `-1.25 GB` VRAM; live-verified `x = 7` + `83.7%` DSpark acceptance on Ada `sm_89`):
 ```powershell
-python runtime\repack_kimi_16gb_fit.py D:\models\336E D:\models\336E_ultra16gb --profile ultra-16gb
+python runtime\repack_kimi_16gb_fit.py D:\models\336E D:\models\336E_safe16gb --profile safe-16gb
 ```
-Then launch with `-Ultra16GB -DraftOnCpu` (**`93/93` attention layers on GPU** inside `<= 14.1 GB` VRAM!):
+Launch with `-DraftOnCpu` (`-ngld 0`, frees another `1.33 GB` VRAM!) and `-GpuLayers 80` (`<= 14.2 GB` VRAM, zero `E8G2` attention degradation):
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_windows11.ps1 `
-  -ModelPath "D:\models\336E_ultra16gb\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
+  -ModelPath "D:\models\336E_safe16gb\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
   -DraftPath "D:\models\Kimi-K3.1-Pro-DSpark-Q4_0.gguf" `
   -LoraPath  "D:\models\GeoField-Kimi-v1-Universal-LoRA.gguf" `
-  -Ultra16GB -DraftOnCpu
+  -DraftOnCpu -GpuLayers 80
 ```
 
-### Mode C: Maximum Speed — Rank-Split `Matryoshka-E8` (`-78%` Cold NVMe Reads!)
-One-time CPU zero-FWHT split (converts `336E-v2` `E8RM13` shards in RHT space directly into `cliffs/` + `deltas/`):
-```powershell
-python runtime\split_e8g2_matryoshka.py split D:\models\336E_ultra16gb --out-dir D:\models\336E_matryoshka --from-e8rm13
-```
-Then launch with `-MatryoshkaDeltaPath` + `-MatryoshkaFullRanks 6`:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_windows11.ps1 `
-  -ModelPath "D:\models\336E_matryoshka\cliffs\Kimi-K3.1-Pro-E8RM13-Coder-336E-00001-of-00016.gguf" `
-  -MatryoshkaDeltaPath "D:\models\336E_matryoshka\deltas" `
-  -MatryoshkaFullRanks 6 `
-  -DraftPath "D:\models\Kimi-K3.1-Pro-DSpark-Q4_0.gguf" `
-  -LoraPath  "D:\models\GeoField-Kimi-v1-Universal-LoRA.gguf" `
-  -Ultra16GB -DraftOnCpu
-```
+> **Live RTX 4090 Caution on `ultra-16gb` & Rank-Split `Matryoshka-E8`:**
+> - `--profile ultra-16gb` (`E8G2→E8RM13` on `blk.16..76`) saves `2.32 GB` VRAM (`93/93` layers in `13.2–14.5 GB`), **but live RTX 4090 testing proved double-quantizing `E8G2` attention degrades coherence** (`x = 6` / loops). Stick to **`safe-16gb`**!
+> - **Rank-Split `Matryoshka-E8` (`cliffs/` = `157 GB` on `336E`) requires `>= 192 GB` RAM** so CliffsNotes stays RAM-resident (on 32 GB RAM machines, `cliffs/` page-faults off NVMe and runs slower than `moe_cache_reader`'s 16-thread direct I/O). For `192–256 GB` RAM + Optane/NVMe rigs, split from native **`E8G2`** (zero double-quantization!).
 
 Add `-FastCacheConsensus` (XTML-safe `p=0.65`, `min_k=4`) for additional NVMe reduction on single-drive PCs.
 

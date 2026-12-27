@@ -297,10 +297,10 @@ def target_repack_type(
           * Compresses `F32` MoE routers (`ffn_gate_inp.weight`) -> `Q8_0` (0.003% NMSE, 3.76x smaller!).
           * Compresses `Q8_0` dense attention projections -> `Q4_0` (keeps `output.weight` at `Q8_0`
             when `keep_q8_output=True`, since `output.weight` runs in 32 GB CPU RAM!).
-      - `ultra-16gb` (Breakthrough #3: `-2.31 GB` VRAM -> fits ALL `93/93` GPU attention layers with `-DraftOnCpu`!):
-          * Everything in `safe-16gb` (ALL 92 `shexp` & `ffn_routed` remain 100% untouched lossless `Q4_0`!)
-          * PLUS compresses middle-layer (`blk.16..76`, 61 layers) `E8G2` attention (`66 B`) -> `E8RM13` (`54 B`)
-            while preserving first 16 layers (`blk.0..15`) and last 16 layers (`blk.77..92`) at full `E8G2`!
+      - `ultra-16gb` (EXPERIMENTAL — NOT recommended on Kimi; live RTX 4090 testing proved double-quantizing
+        middle-layer `blk.16..76` `E8G2` attention -> `E8RM13` saves `-2.32 GB` VRAM and fits `93/93` layers
+        in `13.2–14.5 GB`, but degrades math/coherence! Use `safe-16gb` + `-DraftOnCpu` instead!):
+          * Everything in `safe-16gb` plus `blk.16..76` `E8G2` attention -> `E8RM13`.
       - `aggressive-16gb` (experimental legacy; requires AWQ-Smooth scales for `shexp`!):
           * Also crushes `Q4_0` `shexp` + `ffn_routed_*` -> `E8RM13` and `F32` routers -> `Q4_0`.
     """
