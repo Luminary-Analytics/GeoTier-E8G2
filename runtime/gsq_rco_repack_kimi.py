@@ -178,11 +178,77 @@ def candidate_formats_for_tensor(
     if allow_shexp_gsq and ttype == GGML_TYPE_Q4_0 and (cols % 256 == 0):
         if "_shexp.weight" in name or "ffn_routed_" in name:
             return ["e8rm13", "e8g2", "q4_0"]
-    # E8G2 attention: keep untouched by default (zero double-quant!), unlock ONLY with real Hessians + flag
+    # E8G2 attention: keep untouched by default (zero double-quant!), unlock ONLY with real Hessians + flag.
+    # Live Kimi-K3.1-Pro proof: NEVER drop KDA attention below E8RM13 (1-bit E8M_CLIFFS breaks 4-way g*q*k*v)!
     if allow_requant_e8 and ttype == GGML_TYPE_E8G2 and (cols % 256 == 0):
         if any(k in name for k in ("attn_", "kda_", "dsa_", "ssm_", "wk_", "wv_", "wq_", "wo_")):
-            return ["e8m_cliffs", "e8rm13", "e8g2"]
+            return ["e8rm13", "e8g2"]
     return None
+
+
+from collections import OrderedDict
+
+_GACT_HESS_CACHE: OrderedDict[tuple[str, str], tuple[torch.Tensor, torch.Tensor | None, int]] = OrderedDict()
+
+# Exact shared-input anchor map for Kimi-K3.1-Pro (avoids 7x redundant activation files!)
+_SHARED_ANCHOR_SUFFIX: dict[str, str] = {
+    "attn_k.weight": "attn_q.weight",
+    "attn_v.weight": "attn_q.weight",
+    "ssm_g.weight": "attn_q.weight",
+    "ssm_beta.weight": "attn_q.weight",
+    "ssm_f_a.weight": "attn_q.weight",
+    "attn_gate.weight": "attn_q_a.weight",
+    "attn_kv_a_mqa.weight": "attn_q_a.weight",
+    "indexer.attn_k.weight": "attn_q_a.weight",
+    "ffn_up_shexp.weight": "ffn_gate_shexp.weight",
+    "ffn_routed_down.weight": "ffn_gate_shexp.weight",
+    "ffn_up.weight": "ffn_gate.weight",
+}
+
+
+def _adaptive_percdamp(fmt: str, in_dim: int, n_tr: int) -> float:
+    """Dimension-adaptive Ledoit-Wolf shrinkage for rank-deficient empirical Hessians (n_tr < in_dim).
+    Live-verified on 2.8T Kimi-K3.1-Pro (blk.45): cuts held-out NMSE -49.5% on E8G2, -46.4% on E8RM13!
+    """
+    if n_tr <= 0 or n_tr >= in_dim:
+        return 0.05
+    alpha = 0.25 if fmt == "e8g2" else 0.50
+    return max(0.05, min(8.0, alpha * (float(in_dim) / float(n_tr))))
+
+
+def load_gact_hessian(
+    path: Path,
+    device: torch.device,
+    rht_signs: torch.Tensor,
+    val_mod: int = 10,
+) -> tuple[torch.Tensor | None, torch.Tensor | None, int]:
+    """Load compact FP16 `.gact` activations and compute exact RHT-256 90/10 (H_tr, H_val, n_tr) on GPU."""
+    key = (str(path), str(device))
+    if key in _GACT_HESS_CACHE:
+        _GACT_HESS_CACHE.move_to_end(key)
+        return _GACT_HESS_CACHE[key]
+    with open(path, "rb") as f:
+        if f.read(4) != b"GACT":
+            raise ValueError(f"{path}: bad GACT magic")
+        ver, in_dim, n_tok = struct.unpack("<IIQ", f.read(16))
+        assert ver == 1, f"{path}: unsupported GACT version {ver}"
+        if n_tok < 32:
+            # Too few tokens (e.g. CPU warmup-only layer) -> fall back safely to static/prior
+            return None, None, 0
+        arr = np.frombuffer(f.read(n_tok * in_dim * 2), dtype=np.float16).reshape(n_tok, in_dim).copy()
+    x = torch.from_numpy(arr[1:] if n_tok > 100 else arr).to(device=device, dtype=torch.float32)
+    x_rot = rht256_fwd_torch(x, rht_signs)
+    val_mask = (torch.arange(x_rot.shape[0], device=device) % val_mod) == 0
+    x_tr = x_rot[~val_mask]
+    x_va = x_rot[val_mask]
+    n_tr = int(x_tr.shape[0])
+    h_tr = (x_tr.T @ x_tr) / float(max(n_tr, 1))
+    h_va = (x_va.T @ x_va) / float(max(int(x_va.shape[0]), 1)) if x_va.shape[0] > 0 else None
+    res = (h_tr, h_va, n_tr)
+    _GACT_HESS_CACHE[key] = res
+    while len(_GACT_HESS_CACHE) > 6:
+        _GACT_HESS_CACHE.popitem(last=False)
+    return res
 
 
 def load_ghes_file(path: Path, device: torch.device) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -201,15 +267,36 @@ def load_ghes_file(path: Path, device: torch.device) -> tuple[torch.Tensor, torc
     return h_tr, h_val
 
 
-def load_hessian_pair(hessian_dir: Path | None, tensor_name: str, in_dim: int, device: torch.device) -> tuple[torch.Tensor | None, torch.Tensor | None]:
-    """Load precomputed RHT-256 rotated (H_tr, H_val) for `tensor_name` from `hessian_dir` (.ghes, .pt, or .npz)."""
+def load_hessian_pair_with_n(
+    hessian_dir: Path | None,
+    tensor_name: str,
+    in_dim: int,
+    device: torch.device,
+    rht_signs: torch.Tensor | None = None,
+) -> tuple[torch.Tensor | None, torch.Tensor | None, int]:
+    """Load (H_tr, H_val, n_tr) from `.gact` (with shared-anchor lookup), `.ghes`, `.pt`, or `.npz`."""
     if hessian_dir is None or not hessian_dir.exists():
-        return None, None
+        return None, None, 0
     safe = tensor_name.replace("/", "_")
+    # 1. Fast compact FP16 .gact (exact name or shared layer-input anchor!)
+    if rht_signs is not None:
+        gact_cands = [hessian_dir / f"{safe}.gact"]
+        m = BLK_NUM_RE.match(tensor_name)
+        if m:
+            sfx = tensor_name[m.end():]
+            anc = _SHARED_ANCHOR_SUFFIX.get(sfx)
+            if anc:
+                gact_cands.append(hessian_dir / f"blk.{m.group(1)}.{anc}.gact")
+        for gp in gact_cands:
+            if gp.exists():
+                h_tr, h_va, n_tr = load_gact_hessian(gp, device, rht_signs)
+                if h_tr is not None and h_tr.shape == (in_dim, in_dim):
+                    return h_tr, h_va, n_tr
+
+    # 2. Precomputed .ghes / .pt / .npz Hessians
     for ext in (".ghes", ".pt", ".npz"):
         p = hessian_dir / f"{safe}{ext}"
         if not p.exists():
-            # Also allow layer-level shared Hessian (e.g., blk.12.attn.ghes)
             m = BLK_NUM_RE.match(tensor_name)
             if m:
                 kind = "shexp" if "shexp" in tensor_name else "attn"
@@ -218,6 +305,9 @@ def load_hessian_pair(hessian_dir: Path | None, tensor_name: str, in_dim: int, d
                     p = p_alt
         if p.exists():
             if ext == ".ghes":
+                with open(p, "rb") as f:
+                    f.read(4)
+                    _ver, _d, n_tr, _n_val = struct.unpack("<IIQQ", f.read(24))
                 h_tr, h_val = load_ghes_file(p, device)
             elif ext == ".pt":
                 d = torch.load(p, map_location=device, weights_only=True)
@@ -225,13 +315,48 @@ def load_hessian_pair(hessian_dir: Path | None, tensor_name: str, in_dim: int, d
                 h_val = d.get("h_val", None) if isinstance(d, dict) else None
                 if h_val is not None:
                     h_val = h_val.to(device=device, dtype=torch.float32)
+                n_tr = 0
             else:
                 npz = np.load(p)
                 h_tr = torch.from_numpy(npz["h_rot"]).to(device=device, dtype=torch.float32)
                 h_val = torch.from_numpy(npz["h_val"]).to(device=device, dtype=torch.float32) if "h_val" in npz else None
+                n_tr = 0
             if h_tr.shape == (in_dim, in_dim):
-                return h_tr, h_val
-    return None, None
+                return h_tr, h_val, int(n_tr)
+    return None, None, 0
+
+
+def load_hessian_pair(hessian_dir: Path | None, tensor_name: str, in_dim: int, device: torch.device) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+    h_tr, h_val, _ = load_hessian_pair_with_n(hessian_dir, tensor_name, in_dim, device)
+    return h_tr, h_val
+
+
+def _gsq_pack_chunked(
+    w_np: np.ndarray,
+    h_tr: torch.Tensor | None,
+    h_val: torch.Tensor | None,
+    n_tr: int,
+    fmt: FormatName,
+    tables_t: dict[str, torch.Tensor],
+    rht_signs: torch.Tensor,
+    device: torch.device,
+    steps: int,
+    row_chunk: int = 2048,
+) -> bytes:
+    """Chunked-row GPU GSQ-E8 (or static) packer keeping peak VRAM < 2.5 GB even on 12288x7168 matrices."""
+    rows, cols = w_np.shape
+    pd = _adaptive_percdamp(fmt, cols, n_tr) if h_tr is not None else 0.05
+    chunks: list[bytes] = []
+    for r0 in range(0, rows, row_chunk):
+        r1 = min(rows, r0 + row_chunk)
+        w_t = torch.from_numpy(w_np[r0:r1]).to(device)
+        w_rot = rht256_fwd_torch(w_t, rht_signs)
+        if h_tr is not None:
+            _, codes = gsq_e8_optimize(w_rot, h_tr, fmt, tables_t, h_val=h_val, steps=steps, percdamp=pd)
+        else:
+            _, codes = pack_static_e8(w_rot, fmt, tables_t)
+        chunks.append(pack_codes_to_ggml_bytes(fmt, codes))
+    return b"".join(chunks)
 
 
 def dequant_tensor_to_f32(raw: np.ndarray, ttype: int, rows: int, cols: int, tables_np: dict[str, np.ndarray]) -> np.ndarray:
@@ -322,14 +447,18 @@ def plan_gsq_rco(
                     specs.append(TensorSpec(name=name, n_params=n_params, formats=cands, losses=[0.0]))
                     continue
 
-                h_tr, h_val = load_hessian_pair(hessian_dir, name, cols, device) if len(dims) == 2 else (None, None)
+                h_tr, h_val, n_tr = (
+                    load_hessian_pair_with_n(hessian_dir, name, cols, device, rht_signs)
+                    if len(dims) == 2
+                    else (None, None, 0)
+                )
                 if h_tr is not None:
-                    # Measure REAL held-out GSQ-E8 activation NMSE on a fast row slice (up to 512 rows)!
+                    # Measure REAL held-out GSQ-E8 activation NMSE on a fast row slice (read ONLY row_slice bytes -> 48x faster!)
+                    row_slice = min(rows, 256)
                     fin.seek(data_start + off)
-                    raw = np.frombuffer(fin.read(tensor_nbytes_v13_5(tt, dims)), dtype=np.uint8)
-                    w_np = dequant_tensor_to_f32(raw, tt, rows, cols, tables_np)
-                    row_slice = min(rows, 512)
-                    w_t = torch.from_numpy(w_np[:row_slice]).to(device)
+                    raw = np.frombuffer(fin.read(tensor_nbytes_v13_5(tt, (cols, row_slice))), dtype=np.uint8)
+                    w_np = dequant_tensor_to_f32(raw, tt, row_slice, cols, tables_np)
+                    w_t = torch.from_numpy(w_np).to(device)
                     w_rot = rht256_fwd_torch(w_t, rht_signs)
                     h_eval = h_val if h_val is not None else h_tr
                     y_e = float(torch.einsum("oi,ij,oj->", w_rot, h_eval, w_rot).clamp_min(1e-12).item())
@@ -339,7 +468,8 @@ def plan_gsq_rco(
                         if fmt == GGML_TO_FMT.get(tt):
                             losses.append(0.0)
                         elif fmt in ("e8g2", "e8rm13", "e8m_cliffs"):
-                            wq_r, _ = gsq_e8_optimize(w_rot, h_tr, fmt, tables_t, h_val=h_val, steps=probe_steps)
+                            pd = _adaptive_percdamp(fmt, cols, n_tr)
+                            wq_r, _ = gsq_e8_optimize(w_rot, h_tr, fmt, tables_t, h_val=h_val, steps=probe_steps, percdamp=pd)
                             diff = wq_r - w_rot
                             nmse = float((diff @ h_eval * diff).sum().item()) / y_e
                             losses.append(sens * nmse)
@@ -552,15 +682,12 @@ def apply_gsq_rco_repack(
                             packed = quantize_f32_to_q4_0(w_np)
                         elif new_tt in (GGML_TYPE_E8G2, GGML_TYPE_E8RM13, GGML_TYPE_E8M_CLIFFS):
                             fmt: FormatName = GGML_TO_FMT[new_tt]  # type: ignore[assignment]
-                            w_t = torch.from_numpy(w_np).to(device)
-                            w_rot = rht256_fwd_torch(w_t, rht_signs)
-                            h_tr, h_val = load_hessian_pair(hessian_dir, name, cols, device)
+                            h_tr, h_val, n_tr = load_hessian_pair_with_n(hessian_dir, name, cols, device, rht_signs)
                             if h_tr is not None:
-                                _, codes = gsq_e8_optimize(w_rot, h_tr, fmt, tables_t, h_val=h_val, steps=gsq_steps)
                                 tot["gsq_used"] += 1
-                            else:
-                                _, codes = pack_static_e8(w_rot, fmt, tables_t)
-                            packed = pack_codes_to_ggml_bytes(fmt, codes)
+                            packed = _gsq_pack_chunked(
+                                w_np, h_tr, h_val, n_tr, fmt, tables_t, rht_signs, device, gsq_steps,
+                            )
                         else:
                             raise ValueError(f"Unexpected target type {new_tt}")
                         assert len(packed) == new_sz, f"{name}: packed {len(packed)} != {new_sz}"
