@@ -37,6 +37,7 @@ import math
 import os
 import re
 import struct
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -44,6 +45,10 @@ from typing import Any
 
 import numpy as np
 import torch
+
+_RUNTIME_DIR = str(Path(__file__).resolve().parent)
+if _RUNTIME_DIR not in sys.path:
+    sys.path.insert(0, _RUNTIME_DIR)
 
 from geotier_rco_alloc import GEOTIER_FORMATS, TensorSpec, solve_rco_allocation
 from gsq_e8_pack import (
@@ -140,12 +145,26 @@ def candidate_formats_for_tensor(
     *,
     allow_shexp_gsq: bool = True,
     allow_requant_e8: bool = False,
+    include_experts: bool = False,
 ) -> list[str] | None:
     """Return candidate GeoTier formats for RCO allocation, or None to keep byte-verbatim."""
+    # Optional per-layer mixed-bit MoE routed experts (3D tensors [cols, rows, n_expert]):
+    # Allows GeoTier-RCO to keep sensitive layers/down_exps at E8RM13 (54 B) while dropping
+    # insensitive gate_exps+up_exps to GSQ-E8M_CLIFFS (34 B = 1.0625 bpw, -37% expert size!).
+    if include_experts and len(dims) == 3 and "exps.weight" in name:
+        cols = dims[0]
+        if (cols % 256 == 0) and ttype in (GGML_TYPE_E8RM13, GGML_TYPE_E8G2, GGML_TYPE_Q4_0):
+            if ttype == GGML_TYPE_E8RM13:
+                return ["e8m_cliffs", "e8rm13"]
+            if ttype == GGML_TYPE_E8G2:
+                return ["e8m_cliffs", "e8rm13", "e8g2"]
+            return ["e8m_cliffs", "e8rm13", "e8g2", "q4_0"]
+        return None
+
     if len(dims) != 2:
         return None
     cols = dims[0]
-    # Never touch routed experts, token embeddings, norms, or output.weight (runs in CPU RAM)
+    # Never touch routed experts (unless include_experts=True), token embeddings, norms, or output.weight
     if "exps." in name or name in ("token_embd.weight", "output.weight"):
         return None
     # Routers: always lossless F32 -> Q8_0 (0.003% NMSE, 3.76x smaller)
@@ -225,11 +244,14 @@ def dequant_tensor_to_f32(raw: np.ndarray, ttype: int, rows: int, cols: int, tab
     if ttype == GGML_TYPE_E8G2:
         from split_e8g2_matryoshka import dequant_e8g2_mono
         return dequant_e8g2_mono(raw.tobytes(), tables_np["cb_e8g2"], tables_np["rht_signs"]).reshape(rows, cols)
+    if ttype == GGML_TYPE_E8RM13:
+        from split_e8g2_matryoshka import dequant_e8rm13_mono
+        return dequant_e8rm13_mono(raw.tobytes(), tables_np["rht_signs"]).reshape(rows, cols)
     raise ValueError(f"Unsupported source qtype {ttype}")
 
 
 def _sensitivity_weight(name: str) -> float:
-    """Architectural importance multiplier (DSA sparse attention & edge layers carry higher KL impact)."""
+    """Architectural importance multiplier (DSA sparse attention, edge layers & down_exps carry higher KL impact)."""
     m = BLK_NUM_RE.match(name)
     w = 1.0
     if m:
@@ -240,6 +262,8 @@ def _sensitivity_weight(name: str) -> float:
             w *= 4.0
     if "_shexp" in name:
         w *= 2.5
+    if "ffn_down_exps" in name:
+        w *= 2.2  # down_exps writes directly into the residual stream (higher sensitivity than gate/up!)
     return w
 
 
@@ -252,8 +276,12 @@ def plan_gsq_rco(
     probe_steps: int = 80,
     allow_shexp_gsq: bool = True,
     allow_requant_e8: bool = False,
+    include_experts: bool = False,
 ) -> dict[str, Any]:
-    """Measure per-tensor GSQ-E8 sensitivity and solve exact-budget GeoTier-RCO allocation."""
+    """Measure per-tensor GSQ-E8 sensitivity and solve exact-budget GeoTier-RCO allocation.
+    When `include_experts=True`, couples `(blk.L.ffn_gate_exps, blk.L.ffn_up_exps)` into a single
+    RCO group so fused CUDA SWIGLU (`fusion.cu`) stays 100% active on every layer!
+    """
     device = (
         torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
         if device_str == "auto"
@@ -267,6 +295,8 @@ def plan_gsq_rco(
     assert splits, f"No .gguf files found in {src_dir}"
 
     specs: list[TensorSpec] = []
+    coupled_groups: dict[str, list[str]] = {}  # group_key -> [tensor_names]
+    coupled_specs: dict[str, TensorSpec] = {}
     fixed_bytes = 0
     for sp in splits:
         _, data_start, tensors = scan_gguf_tensors(sp)
@@ -277,18 +307,22 @@ def plan_gsq_rco(
                     name, tt, dims,
                     allow_shexp_gsq=allow_shexp_gsq,
                     allow_requant_e8=allow_requant_e8,
+                    include_experts=include_experts,
                 )
                 if cands is None:
                     fixed_bytes += span
                     continue
-                cols, rows = dims[0], dims[1]
+                cols = dims[0]
+                rows = 1
+                for d in dims[1:]:
+                    rows *= d
                 n_params = rows * cols
                 sens = _sensitivity_weight(name)
                 if len(cands) == 1:
                     specs.append(TensorSpec(name=name, n_params=n_params, formats=cands, losses=[0.0]))
                     continue
 
-                h_tr, h_val = load_hessian_pair(hessian_dir, name, cols, device)
+                h_tr, h_val = load_hessian_pair(hessian_dir, name, cols, device) if len(dims) == 2 else (None, None)
                 if h_tr is not None:
                     # Measure REAL held-out GSQ-E8 activation NMSE on a fast row slice (up to 512 rows)!
                     fin.seek(data_start + off)
@@ -325,12 +359,111 @@ def plan_gsq_rco(
                     src_fmt = GGML_TO_FMT.get(tt)
                     losses = [0.0 if f == src_fmt else sens * prior[f] for f in cands]
 
-                specs.append(TensorSpec(name=name, n_params=n_params, formats=cands, losses=losses))
+                # Couple gate_exps + up_exps per layer so fused CUDA SWIGLU stays 100% active!
+                m_blk = BLK_NUM_RE.match(name)
+                if include_experts and m_blk and ("ffn_gate_exps.weight" in name or "ffn_up_exps.weight" in name):
+                    gkey = f"blk.{m_blk.group(1)}.ffn_gate_up_exps_pair"
+                    coupled_groups.setdefault(gkey, []).append(name)
+                    if gkey not in coupled_specs:
+                        coupled_specs[gkey] = TensorSpec(name=gkey, n_params=n_params, formats=cands, losses=list(losses))
+                    else:
+                        cs = coupled_specs[gkey]
+                        cs.n_params += n_params
+                        cs.losses = [a + b for a, b in zip(cs.losses, losses)]
+                else:
+                    specs.append(TensorSpec(name=name, n_params=n_params, formats=cands, losses=losses))
 
+    specs.extend(coupled_specs.values())
     rco = solve_rco_allocation(specs, target_bytes=budget_gb * 1e9, steps=400, device="cpu")
+    # Expand coupled gate_up pairs back into exact per-tensor assignments
+    expanded: dict[str, str] = {}
+    for k, fmt in rco["assignment"].items():
+        if k in coupled_groups:
+            for tname in coupled_groups[k]:
+                expanded[tname] = fmt
+        else:
+            expanded[k] = fmt
+    rco["assignment"] = expanded
+    fmt_counts: dict[str, int] = {}
+    for fmt in expanded.values():
+        fmt_counts[fmt] = fmt_counts.get(fmt, 0) + 1
+    rco["format_counts"] = fmt_counts
     rco["fixed_untouched_gb"] = round(fixed_bytes / 1e9, 4)
-    rco["n_eligible_tensors"] = len(specs)
+    rco["n_eligible_tensors"] = len(expanded)
     return rco
+
+
+def _stream_transcode_to_standalone_cliffs(
+    fin,
+    fout,
+    old_tt: int,
+    total_bytes: int,
+    chunk_blocks: int = 131072,
+) -> int:
+    """Zero-FWHT, O(1)-RAM chunked transcode from E8RM13 (54 B) or E8G2 (66 B) -> standalone E8M_CLIFFS (34 B).
+
+    Uses the EXACT closed-form L1-optimal 1-bit scale `d_opt = mean(|w_rot|) / E8M_CB_RMS` in RHT-256
+    space (zero projection bias: E[w_hat . w] == ||w_hat||^2, preventing 1.253x SwiGLU gain drift!).
+    """
+    from split_e8g2_matryoshka import (
+        BLOCK_E8G2_BYTES,
+        BLOCK_E8M_CLIFFS_BYTES,
+        BLOCK_E8RM13_BYTES,
+        E8M_CB_RMS,
+        get_e8rm13_to_matryoshka_luts,
+        load_e8g2_codebook_from_header,
+    )
+
+    written = 0
+    if old_tt == GGML_TYPE_E8RM13:
+        assert total_bytes % BLOCK_E8RM13_BYTES == 0
+        luts = get_e8rm13_to_matryoshka_luts()
+        l1_lut = np.sum(np.abs(luts["cb_rm13"]), axis=1).astype(np.float32) / np.float32(256.0 * E8M_CB_RMS)
+        b_idx = np.arange(32, dtype=np.uint8)
+        rem_blocks = total_bytes // BLOCK_E8RM13_BYTES
+        while rem_blocks > 0:
+            nb = min(rem_blocks, chunk_blocks)
+            raw = np.frombuffer(fin.read(nb * BLOCK_E8RM13_BYTES), dtype=np.uint8).reshape(nb, BLOCK_E8RM13_BYTES)
+            d_old = np.frombuffer(np.ascontiguousarray(raw[:, 0:2]), dtype=np.float16).astype(np.float32)
+            qs = raw[:, 2:34]
+            hs_lo = raw[:, 34:50]
+            hs_hi = raw[:, 50:54]
+            s_lo = np.empty((nb, 32), dtype=np.uint8)
+            s_lo[:, 0::2] = hs_lo & 0x0F
+            s_lo[:, 1::2] = (hs_lo >> 4) & 0x0F
+            s_hi = ((hs_hi[:, b_idx >> 3] >> (b_idx & 7)) & 1).astype(np.uint8)
+            s = s_lo | (s_hi << 4)
+            sgn = luts["sign_mask"][s] ^ luts["cb_sgn_lut"][qs]
+            d_opt = (d_old * np.sum(l1_lut[qs], axis=1)).astype(np.float16)
+            out = np.empty((nb, BLOCK_E8M_CLIFFS_BYTES), dtype=np.uint8)
+            out[:, 0:2] = d_opt.view(np.uint8).reshape(nb, 2)
+            out[:, 2:34] = sgn
+            fout.write(out.tobytes())
+            written += nb * BLOCK_E8M_CLIFFS_BYTES
+            rem_blocks -= nb
+        return written
+
+    if old_tt == GGML_TYPE_E8G2:
+        assert total_bytes % BLOCK_E8G2_BYTES == 0
+        cb_e8g2, _ = load_e8g2_codebook_from_header()
+        l1_lut = np.sum(np.abs(cb_e8g2), axis=1).astype(np.float32) / np.float32(256.0 * E8M_CB_RMS)
+        rem_blocks = total_bytes // BLOCK_E8G2_BYTES
+        while rem_blocks > 0:
+            nb = min(rem_blocks, chunk_blocks)
+            raw = np.frombuffer(fin.read(nb * BLOCK_E8G2_BYTES), dtype=np.uint8).reshape(nb, BLOCK_E8G2_BYTES)
+            d_old = np.frombuffer(np.ascontiguousarray(raw[:, 0:2]), dtype=np.float16).astype(np.float32)
+            idx = raw[:, 2::2]
+            sgn = raw[:, 3::2]
+            d_opt = (d_old * np.sum(l1_lut[idx], axis=1)).astype(np.float16)
+            out = np.empty((nb, BLOCK_E8M_CLIFFS_BYTES), dtype=np.uint8)
+            out[:, 0:2] = d_opt.view(np.uint8).reshape(nb, 2)
+            out[:, 2:34] = sgn
+            fout.write(out.tobytes())
+            written += nb * BLOCK_E8M_CLIFFS_BYTES
+            rem_blocks -= nb
+        return written
+
+    raise ValueError(f"Unsupported fast standalone cliffs source type {old_tt}")
 
 
 def apply_gsq_rco_repack(
@@ -400,31 +533,39 @@ def apply_gsq_rco_repack(
 
                 if new_tt != old_tt:
                     name = nb.decode("utf-8", "replace")
-                    cols, rows = dims[0], dims[1]
+                    cols = dims[0]
+                    rows = 1
+                    for d in dims[1:]:
+                        rows *= d
                     ob = tensor_nbytes_v13_5(old_tt, dims)
-                    raw = np.frombuffer(fin.read(ob), dtype=np.uint8)
-                    w_np = dequant_tensor_to_f32(raw, old_tt, rows, cols, tables_np)
 
-                    if new_tt == GGML_TYPE_Q8_0:
-                        packed = quantize_f32_to_q8_0(w_np)
-                    elif new_tt == GGML_TYPE_Q4_0:
-                        packed = quantize_f32_to_q4_0(w_np)
-                    elif new_tt in (GGML_TYPE_E8G2, GGML_TYPE_E8RM13, GGML_TYPE_E8M_CLIFFS):
-                        fmt: FormatName = GGML_TO_FMT[new_tt]  # type: ignore[assignment]
-                        w_t = torch.from_numpy(w_np).to(device)
-                        w_rot = rht256_fwd_torch(w_t, rht_signs)
-                        h_tr, h_val = load_hessian_pair(hessian_dir, name, cols, device)
-                        if h_tr is not None:
-                            _, codes = gsq_e8_optimize(w_rot, h_tr, fmt, tables_t, h_val=h_val, steps=gsq_steps)
-                            tot["gsq_used"] += 1
-                        else:
-                            _, codes = pack_static_e8(w_rot, fmt, tables_t)
-                        packed = pack_codes_to_ggml_bytes(fmt, codes)
+                    # Fast zero-FWHT, O(1)-RAM L1-optimal path when transcoding E8RM13/E8G2 -> standalone E8M_CLIFFS (34 B)!
+                    if old_tt in (GGML_TYPE_E8RM13, GGML_TYPE_E8G2) and new_tt == GGML_TYPE_E8M_CLIFFS:
+                        written_b = _stream_transcode_to_standalone_cliffs(fin, fout, old_tt, ob)
+                        assert written_b == new_sz, f"{name}: packed {written_b} != {new_sz}"
                     else:
-                        raise ValueError(f"Unexpected target type {new_tt}")
+                        raw = np.frombuffer(fin.read(ob), dtype=np.uint8)
+                        w_np = dequant_tensor_to_f32(raw, old_tt, rows, cols, tables_np)
+                        if new_tt == GGML_TYPE_Q8_0:
+                            packed = quantize_f32_to_q8_0(w_np)
+                        elif new_tt == GGML_TYPE_Q4_0:
+                            packed = quantize_f32_to_q4_0(w_np)
+                        elif new_tt in (GGML_TYPE_E8G2, GGML_TYPE_E8RM13, GGML_TYPE_E8M_CLIFFS):
+                            fmt: FormatName = GGML_TO_FMT[new_tt]  # type: ignore[assignment]
+                            w_t = torch.from_numpy(w_np).to(device)
+                            w_rot = rht256_fwd_torch(w_t, rht_signs)
+                            h_tr, h_val = load_hessian_pair(hessian_dir, name, cols, device)
+                            if h_tr is not None:
+                                _, codes = gsq_e8_optimize(w_rot, h_tr, fmt, tables_t, h_val=h_val, steps=gsq_steps)
+                                tot["gsq_used"] += 1
+                            else:
+                                _, codes = pack_static_e8(w_rot, fmt, tables_t)
+                            packed = pack_codes_to_ggml_bytes(fmt, codes)
+                        else:
+                            raise ValueError(f"Unexpected target type {new_tt}")
+                        assert len(packed) == new_sz, f"{name}: packed {len(packed)} != {new_sz}"
+                        fout.write(packed)
 
-                    assert len(packed) == new_sz, f"{name}: packed {len(packed)} != {new_sz}"
-                    fout.write(packed)
                     tot["repacked"] += 1
                     tot["old_bytes"] += ob
                     tot["new_bytes"] += new_sz
@@ -563,6 +704,107 @@ def run_self_test() -> None:
                     checked_e8 += 1
             assert checked_e8 > 0
             print(f"[PASS] Verified {checked_e8} GSQ-E8 repacked GGUF tensors beat static packing by >65% held-out NMSE, routed exps byte-verbatim!")
+
+        # 3. Verify --include-experts: coupled (gate_exps, up_exps) SWIGLU lock + independent down_exps + L1-optimal zero-FWHT transcode!
+        exp_src = td_p / "exp_src"
+        exp_dst = td_p / "exp_dst"
+        exp_src.mkdir()
+        exp_entries = []
+        exp_ref: dict[str, tuple[int, bytes]] = {}
+        for il in range(8):
+            for kind in ("gate", "up", "down"):
+                w_e = rng.normal(0.0, 0.04, size=(4 * 16, 256)).astype(np.float32)
+                w_rot = rht256_fwd_torch(torch.from_numpy(w_e).to(device), rht_signs)
+                src_fmt: FormatName = "e8g2" if (il == 0 and kind != "down") else "e8rm13"
+                _, codes = pack_static_e8(w_rot, src_fmt, tables_t)
+                raw_e = pack_codes_to_ggml_bytes(src_fmt, codes)
+                tname = f"blk.{il}.ffn_{kind}_exps.weight"
+                tt = FMT_TO_GGML[src_fmt]
+                exp_entries.append((tname.encode(), (256, 16, 4), tt, raw_e))
+                exp_ref[tname] = (tt, raw_e)
+        exp_gguf = exp_src / "mini_kimi_experts.gguf"
+        with open(exp_gguf, "wb") as f:
+            f.write(b"GGUF")
+            f.write(struct.pack("<IQQ", 3, len(exp_entries), 0))
+            off = 0
+            for nb, dims, tt, data in exp_entries:
+                f.write(struct.pack("<Q", len(nb)))
+                f.write(nb)
+                f.write(struct.pack("<I", len(dims)))
+                f.write(struct.pack(f"<{len(dims)}Q", *dims))
+                f.write(struct.pack("<IQ", tt, off))
+                off = align_up(off + len(data))
+            pad = align_up(f.tell()) - f.tell()
+            if pad:
+                f.write(b"\x00" * pad)
+            dstart = f.tell()
+            off = 0
+            for _, _, _, data in exp_entries:
+                if dstart + off > f.tell():
+                    f.write(b"\x00" * (dstart + off - f.tell()))
+                f.write(data)
+                off = align_up(off + len(data))
+
+        exp_orig_bytes = sum(len(d) for _, _, _, d in exp_entries)
+        exp_budget_gb = (exp_orig_bytes * 0.78) / 1e9
+        exp_plan = plan_gsq_rco(exp_src, budget_gb=exp_budget_gb, include_experts=True)
+        achieved_exp_bytes = sum(
+            tensor_nbytes_v13_5(FMT_TO_GGML[exp_plan["assignment"][nb.decode()]], dims)
+            for nb, dims, _, _ in exp_entries
+        )
+        assert achieved_exp_bytes <= exp_orig_bytes * 0.78 + 1, (
+            f"Expert budget exceeded: {achieved_exp_bytes} > {exp_orig_bytes * 0.78}"
+        )
+        assert sum(exp_plan["format_counts"].values()) == len(exp_entries), f"format_counts mismatch: {exp_plan['format_counts']}"
+        for il in range(8):
+            g_fmt = exp_plan["assignment"][f"blk.{il}.ffn_gate_exps.weight"]
+            u_fmt = exp_plan["assignment"][f"blk.{il}.ffn_up_exps.weight"]
+            assert g_fmt == u_fmt, f"Fused SWIGLU broken at blk.{il}: gate={g_fmt} != up={u_fmt}"
+        exp_stats = apply_gsq_rco_repack(exp_src, exp_dst, exp_plan["assignment"])
+        assert exp_stats["repacked"] > 0 and exp_stats["new_bytes"] < exp_stats["old_bytes"]
+
+        # Verify L1-optimal standalone E8M_CLIFFS beats unshrunk RMS scale in L2 MSE and has ~1.000 projection gain!
+        from split_e8g2_matryoshka import (
+            dequant_e8g2_mono,
+            dequant_e8rm13_mono,
+            dequant_matryoshka_cliffs,
+            split_e8g2_bytes,
+            split_e8rm13_bytes_to_matryoshka,
+        )
+        _, ed_start, ed_tensors = scan_gguf_tensors(exp_dst / exp_gguf.name)
+        ed_map = {nb.decode(): (dims, tt, off, span) for nb, dims, tt, off, span in ed_tensors}
+        n_cliffs_checked = 0
+        with open(exp_dst / exp_gguf.name, "rb") as f:
+            for tname, fmt in exp_plan["assignment"].items():
+                if fmt == "e8m_cliffs":
+                    dims, tt, toff, _ = ed_map[tname]
+                    assert tt == GGML_TYPE_E8M_CLIFFS
+                    f.seek(ed_start + toff)
+                    c_blob = f.read(tensor_nbytes_v13_5(tt, dims))
+                    w_cliffs = dequant_matryoshka_cliffs(c_blob, tables_np["rht_signs"])
+                    orig_tt, orig_raw = exp_ref[tname]
+                    w_orig = (
+                        dequant_e8g2_mono(orig_raw, tables_np["cb_e8g2"], tables_np["rht_signs"])
+                        if orig_tt == GGML_TYPE_E8G2
+                        else dequant_e8rm13_mono(orig_raw, tables_np["rht_signs"])
+                    )
+                    unshrunk_c, _ = (
+                        split_e8g2_bytes(orig_raw)
+                        if orig_tt == GGML_TYPE_E8G2
+                        else split_e8rm13_bytes_to_matryoshka(orig_raw)
+                    )
+                    w_unshrunk = dequant_matryoshka_cliffs(unshrunk_c, tables_np["rht_signs"])
+                    mse_l1 = float(np.mean((w_orig - w_cliffs) ** 2))
+                    mse_rms = float(np.mean((w_orig - w_unshrunk) ** 2))
+                    proj_gain = float(np.sum(w_orig * w_cliffs) / np.sum(w_cliffs * w_cliffs))
+                    assert mse_l1 < mse_rms, f"{tname}: L1 MSE {mse_l1} not < RMS MSE {mse_rms}"
+                    assert 0.97 <= proj_gain <= 1.03, f"{tname}: biased projection gain {proj_gain:.4f}"
+                    n_cliffs_checked += 1
+        assert n_cliffs_checked > 0
+        print(
+            f"[PASS] --include-experts: {len(exp_entries)} 3D tensors, 8/8 SWIGLU gate==up locked, "
+            f"{n_cliffs_checked} E8M_CLIFFS tensors L1-optimal unbiased (zero FWHT), counts={exp_plan['format_counts']}"
+        )
     print("=== ALL gsq_rco_repack_kimi.py SELF-TESTS PASSED ===")
 
 
@@ -577,6 +819,7 @@ def main() -> None:
     p_plan.add_argument("--hessian-dir", type=Path, default=None)
     p_plan.add_argument("--probe-steps", type=int, default=80)
     p_plan.add_argument("--allow-requant-e8", action="store_true")
+    p_plan.add_argument("--include-experts", action="store_true", help="Also allow per-layer RCO mixed-bit routed experts (coupled gate+up_exps -> E8M_CLIFFS/E8RM13)")
     p_plan.add_argument("-o", "--out", type=Path, required=True)
 
     p_apply = sub.add_parser("apply", help="Apply saved RCO plan with GSQ-E8 streaming repack")
@@ -597,6 +840,7 @@ def main() -> None:
             hessian_dir=args.hessian_dir,
             probe_steps=args.probe_steps,
             allow_requant_e8=args.allow_requant_e8,
+            include_experts=args.include_experts,
         )
         args.out.write_text(json.dumps(plan, indent=2), encoding="utf-8")
         print(f"Saved RCO plan to {args.out}: achieved={plan['achieved_gb']} GB | counts={plan['format_counts']}")

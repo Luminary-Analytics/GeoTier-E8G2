@@ -322,7 +322,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gguf-py", required=True)
     ap.add_argument("--src-gguf", required=True, help="Path to GGUF (or split 00001-of-NNNNN for multi-split)")
-    ap.add_argument("--trace", required=True, help="Path to LLAMA_MOE_CACHE_TRACE MCT1 binary")
+    ap.add_argument("--trace", default="", help="Path to LLAMA_MOE_CACHE_TRACE MCT1 binary (optional if --energy-json is given)")
+    ap.add_argument("--energy-json", default="", help="Path to expert_energy.json from apply_geotier_hessian_dump.py (output L2 norm ||y_e||^2)")
+    ap.add_argument("--energy-weight", type=float, default=0.5, help="Blend weight for output L2 energy vs MCT1 rank score (default 0.5)")
     ap.add_argument("--imatrix", default="")
     ap.add_argument("--imatrix-alpha", type=float, default=0.05)
     ap.add_argument("--keep-experts", default="96,80,64,48", help="Comma-separated keep counts (or 'auto:0.96' to pick target coverage)")
@@ -336,15 +338,52 @@ def main() -> None:
     sys.path.insert(0, args.gguf_py)
     import gguf
 
-    counts, rank_scores, total_events = parse_mct1_trace(Path(args.trace))
-    n_layer, n_expert = counts.shape
-    active_layers = [il for il in range(n_layer) if counts[il].sum() > 0]
-    print(
-        f"Parsed trace {args.trace}: {n_layer} layers ({len(active_layers)} MoE active) x {n_expert} experts, "
-        f"{total_events:,} token-layer events ({total_events // max(1, len(active_layers)):,} tokens)",
-        flush=True,
-    )
-    scores = rank_scores.copy() if args.score_mode == "rank" else counts.astype(np.float64)
+    if args.trace and Path(args.trace).exists():
+        counts, rank_scores, total_events = parse_mct1_trace(Path(args.trace))
+        n_layer, n_expert = counts.shape
+        active_layers = [il for il in range(n_layer) if counts[il].sum() > 0]
+        print(
+            f"Parsed trace {args.trace}: {n_layer} layers ({len(active_layers)} MoE active) x {n_expert} experts, "
+            f"{total_events:,} token-layer events ({total_events // max(1, len(active_layers)):,} tokens)",
+            flush=True,
+        )
+        scores = rank_scores.copy() if args.score_mode == "rank" else counts.astype(np.float64)
+    elif args.energy_json and Path(args.energy_json).exists():
+        ee_raw = json.loads(Path(args.energy_json).read_text(encoding="utf-8"))
+        max_il = max(int(k) for k in ee_raw.keys())
+        n_layer = max_il + 1
+        n_expert = max(len(v["counts"]) for v in ee_raw.values())
+        counts = np.zeros((n_layer, n_expert), dtype=np.int64)
+        rank_scores = np.zeros((n_layer, n_expert), dtype=np.float64)
+        for il_s, obj in ee_raw.items():
+            il = int(il_s)
+            counts[il, : len(obj["counts"])] = np.array(obj["counts"], dtype=np.int64)
+            rank_scores[il, : len(obj["energy"])] = np.array(obj["energy"], dtype=np.float64)
+        active_layers = [il for il in range(n_layer) if counts[il].sum() > 0]
+        scores = rank_scores.copy()
+        print(
+            f"Loaded activation-weighted output L2 energy {args.energy_json}: "
+            f"{n_layer} layers ({len(active_layers)} MoE active) x {n_expert} experts",
+            flush=True,
+        )
+    else:
+        raise ValueError("Must supply --trace <MCT1.bin> and/or --energy-json <expert_energy.json>")
+
+    # Blend GeoTier v13.5 output L2 energy ||y_e||^2 when BOTH --trace and --energy-json are supplied!
+    if args.trace and args.energy_json and Path(args.energy_json).exists() and args.energy_weight > 0:
+        ee_raw = json.loads(Path(args.energy_json).read_text(encoding="utf-8"))
+        ew = max(0.0, min(1.0, float(args.energy_weight)))
+        n_blended = 0
+        for il_s, obj in ee_raw.items():
+            il = int(il_s)
+            if 0 <= il < n_layer and len(obj["energy"]) == n_expert:
+                en = np.array(obj["energy"], dtype=np.float64)
+                en_sum = float(en.sum())
+                sc_sum = float(scores[il].sum())
+                if en_sum > 0 and sc_sum > 0:
+                    scores[il] = (1.0 - ew) * (scores[il] / sc_sum) + ew * (en / en_sum)
+                    n_blended += 1
+        print(f"Blended output L2 energy (weight={ew:.2f}) across {n_blended} MoE layers!", flush=True)
 
     if args.imatrix and Path(args.imatrix).exists() and args.imatrix_alpha > 0:
         im_r = gguf.GGUFReader(args.imatrix, mode="r")

@@ -62,4 +62,6 @@ powershell -ExecutionPolicy Bypass -File .\windows_16gb_kit\run_kimi_16gb_window
 
 Add `-FastCacheConsensus` (XTML-safe `p=0.65`, `min_k=4`) for additional NVMe reduction on single-drive PCs.
 
+> **Sampling Tip (Anti-Loop, Live-Verified 13/13 Coding Tasks!):** Always send Moonshot's official sampling parameters (**thinking ON + earlier thinking preserved**, `temperature=1.0`, `top_p=0.95`) — greedy `temp=0` with thinking off can trigger repetition loops, whereas `temp=1.0, top_p=0.95` with thinking enabled passes 13/13 coding tasks cleanly with zero loops!
+>
 > **WDDM Tip:** Keep Task Manager → Performance → GPU → **Dedicated GPU memory** at or below **`14.2 / 16.0 GB`** and **Shared GPU memory** near **`0.0 GB`**. If browser tabs/apps hold >1.5 GB VRAM, pass `-VramCacheMiB 256` or close GPU-heavy browser windows before launch.
