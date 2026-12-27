@@ -1,21 +1,31 @@
 # GeoTier-E8G2: Universal 4 KB Codebook 2-Bit & 1.69-Bit Compression from 7B to 2.8T Frontier MoEs
 
-[![Paper (Zenodo v12.3)](https://img.shields.io/badge/Paper-Zenodo%20v12.3-blue)](https://doi.org/10.5281/zenodo.25502027)
-[![Hugging Face 2.8T Coder v2 (239 GB / 383 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Coder%20v2%20(239GB%20%7C%20383GB)-brightgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF)
+[![Paper (Zenodo v12.3 / Local v13.5)](https://img.shields.io/badge/Paper-v13.5%20PDF-blue)](paper/geotier_e8g2_paper.pdf)
+[![Hugging Face 2.8T Coder (187.7 GB / 239 GB / 383 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Coder%20(188GB%20%7C%20239GB%20%7C%20383GB)-brightgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF)
 [![Hugging Face 30B Qwen3 (7.2 GB)](https://img.shields.io/badge/HuggingFace-Qwen3--30B--A3B%20E8RM13%20(7.2GB)-teal)](https://huggingface.co/LuminaryAnalytics/Qwen3-30B-A3B-E8RM13-GGUF)
 [![Hugging Face 2.8T Full E8RM-13 (599.7 GB)](https://img.shields.io/badge/HuggingFace-Kimi%20K3.1%20Full%20E8RM13%20(599.7GB)-yellowgreen)](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-GGUF)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), `GeoTier-DomainCarve` (`v2` XTML-protected), and the GeoTier runtime through `v12.13`** by [Luminary Analytics](https://thedataforge.ai).
-> Compress **2.8T `moonshotai/Kimi-K3.1-Pro`** **23.4× smaller than BF16** down to **239.23 GB (`336E-v2`)** and **383.40 GB (`560E-v2`)** — running at **`33.02 tok/s` peak on 1× 96 GB Blackwell**, **`19.04 tok/s` peak under a strict 32 GB RTX 5090 cap** (`0.007 GiB/t` NVMe), and **`15.34–16.98 tok/s` (`0.000 GiB/t` SSD) on a 256 GB Mac Studio M3 Ultra** (verified live in **Lumi** with 3 parallel native OpenAI tool calls, multi-bug `file_edit`, `3/3 pytest`, and `LEAKED_XTML_DELTAS=0`), plus **7.21 GB `Qwen3-30B-A3B-E8RM13`** at **`1,514 tok/s` prefill & `97–102 tok/s` live chat decode**!
+> **Official open-source repository for `E8G2` (`2.0625 bpw`), `E8RM-13` (`1.6875 bpw`), `Matryoshka-E8` (`1.06+1.00 bpw` bit-exact split), `GSQ-E8`, `GeoTier-DomainCarve` (`v2` XTML-protected & `v13.5` Energy-Weighted `256E-Energy`), and the GeoTier runtime through `v13.5`** by [Luminary Analytics](https://thedataforge.ai).
+> Compress **2.8T `moonshotai/Kimi-K3.1-Pro`** **29.9× smaller than BF16** down to **`187.74 GB` (`174.85 GiB`, `256E-Energy`, `PPL = 2.1115` vs `2.0932`, `-51.5 GB` vs `336E-v2`)**, **`239.23 GB` (`336E-v2`)**, and **`383.40 GB` (`560E-v2`)** — running at **`33.02 tok/s` peak on 1× 96 GB Blackwell**, **`19.04 tok/s` peak under a strict 32 GB RTX 5090 cap** (`0.007 GiB/t` NVMe), **`72.2–107.6 tok/s` prefill on 1× 24 GB RTX 3090 + Optane PMem** via MIT-licensed batched CUDA MMQ kernels contributed by **StreamingKV LLC (Steve Heller)**, and **`15.34–16.98 tok/s` (`0.000 GiB/t` SSD) on a 256 GB Mac Studio M3 Ultra** (verified live in **Lumi** with 3 parallel native OpenAI tool calls, multi-bug `file_edit`, `3/3 pytest`, and `LEAKED_XTML_DELTAS=0`), plus **7.21 GB `Qwen3-30B-A3B-E8RM13`** at **`1,514 tok/s` prefill & `97–102 tok/s` live chat decode**!
+
+### NEW in `GeoTier v13.1–v13.5` (Energy-Weighted `256E-Energy`, `GSQ-E8`, 16-Thread Matryoshka & Community CUDA MMQ)
+- **NEW Published Checkpoint — `Kimi-K3.1-Pro-256E-Energy` (`187.74 GB` / `174.85 GiB`, `29.9×` vs BF16, `0.54` eff. bpw):** Carved bit-exact from `336E-v2` using exact 92-layer residual-stream expert energy (`||w_e · y_e||²`) captured by our V2 compact FP16 `.gact` collector (`440 GB → 6.6 GB`, `4m 43s` on 1× RTX 5090). Retains **`97.66%`** weighted expert energy (`min_layer = 91.20%`) and matches `336E-v2` within `0.09σ` on held-out coding+math perplexity (**`PPL = 2.1115 ± 0.205` vs `2.0932 ± 0.203`**) while cutting `51.5 GB` (`-21.5%`). Live now under [`256E-Energy/`](https://huggingface.co/LuminaryAnalytics/Kimi-K3.1-Pro-E8RM13-Coder-GGUF/tree/main/256E-Energy)!
+- **Ledoit-Wolf Activation-Aware `GSQ-E8` + Precision-Floor Laws (`runtime/gsq_rco_repack_kimi.py`):** Cuts real 2.8T Kimi held-out NMSE by **`-36.3%` to `-49.5%`** (`GSQ-E8RM13` `6.63%` beats static `E8G2` `7.96%` on `blk.45.ffn_gate_shexp`). Our controlled 6-variant 2.8T shootout confirmed three hard precision-floor rules: (1) keep `E8G2` attention 100% untouched (double-quantizing `E8G2→E8RM13` adds `+2.54` PPL; 1-bit KDA breaks 4-way `g·q·k·v` at `+5.24` PPL); (2) compress only `Q4_0` FFN spine (`shexp` + `routed`) to `GSQ-E8G2` (`2.0625 bpw`) — never `1.69 bpw` `E8RM13` — cutting full `-ngl 93` VRAM by **`-4.2 GiB` to `18.9 GiB`** at `PPL = 2.3331`; (3) for 16 GB consumer GPUs (e.g., RTX 4070 Ti SUPER), use our lossless-`shexp` `safe-16gb` spine (`14.01 GB` VRAM at `-ngl 70` on Ada `sm_89`; see [README_WINDOWS_16GB.md](README_WINDOWS_16GB.md)).
+- **Community Batched CUDA MMQ & Rotate-Once Prefill (`Copyright (c) 2026 StreamingKV LLC (Steve Heller)`, MIT):** Integrated under `runtime/contrib/e8g2_mmq_kernel_v13/` and `runtime/contrib/e8g2_rotate_once_v13/` (ported identically to `E8RM13`), achieving **`72.2–107.6 tok/s`** prefill on 1× RTX 3090 + Optane PMem (with `mm.cu` `ne2 <= 8` up to `20.2×` at 128 tok, and `LLAMA_MOE_IOURING=0` restoring `4×` on Optane `fsdax`). See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **16-Thread Rank-Split `Matryoshka-E8` & Zero-LUT x86\_64 AVX2/AVX-512BW `E8M_CLIFFS`:** Adds a 16-thread parallel Matryoshka delta batch reader, Rank-Split `LLAMA_MATRYOSHKA_FULL_RANKS=K`, multi-layer `L+1..L+3` prefetch, explicit safety guards on fallback paths (`--moe-cache-cpu-share` and batches `> LLAMA_MOE_CACHE_MAX_BATCH`), and native CUDA + zero-LUT AVX2/AVX-512BW `E8M_CLIFFS` kernels.
+- **NEW `GeoTier-HIVE` Verified Repo Index & Context Overlay (`runtime/geotier_hive_context.py`):** Zero-dependency Python stdlib companion that builds an incremental SHA-256 + git-HEAD stamped AST/symbol index across Python/C/C++/CUDA/Metal/Rust/JS/TS, answers structural symbol/import lookups in `<1 ms` with **0 LLM tokens / 0 NVMe reads**, maintains a dependency-hashed verified command cache, and packs tight line-referenced symbol slices (`92.5%` prompt-token reduction on `GeoTier-E8G2/runtime/` — `1,422` vs `19,018` full-file tokens) to keep KV-cache VRAM tiny on 16 GB GPUs.
+- **Recommended Kimi-K3.1 Sampling Settings (Complete Set):** For coding and multi-turn tool-calling workloads, use Moonshot's recommended Kimi sampling settings **as a complete set**: `thinking` enabled with prior thinking preserved across turns, `temp=1.0`, and `top_p=0.95`.
 
 ### Runtime builds
 
 The [v12.13 tag](https://github.com/Luminary-Analytics/GeoTier-E8G2/tree/v12.13)
-identifies the source snapshot. Its published binaries came from different
-revisions. For reproducible evaluation, build from a recorded source commit
-and record the upstream llama.cpp revision and patch list. The paper describes
-v12.3. The release workflow applies additional patches through v12.13.
+identifies the latest tagged release snapshot, while `main` carries `v13.1–v13.5`
+(batched MMQ, 16-thread Matryoshka, `GSQ-E8`, V2 `.gact` collector, and `256E-Energy`).
+For reproducible evaluation, build from a recorded source commit on `main`
+and record the upstream `llama.cpp` revision and patch list. The updated
+technical paper ([paper/geotier_e8g2_paper.pdf](paper/geotier_e8g2_paper.pdf))
+now covers through **`GeoTier v13.5`**.
 
 **Windows v12.13 compatibility.** The published ZIP includes the CUDA runtime
 but omits two libraries the server imports, `cublas64_12.dll` and
@@ -36,7 +46,7 @@ Never reuse a failed tag or merge assets from other runs.
 - `runtime/` — Native `GGML_TYPE_E8G2` (`2.0625 bpw`) and **`GGML_TYPE_E8RM13` (`1.6875 bpw`)** (ARM NEON SDOT, AVX2, `v12.2` tiled Metal `simdgroup_matrix` [`3.01×` prefill], zero-sync `ne2<=128` + `TILE_N=8` fused CUDA `sm_120`), `e8g2_pack_cuda.cu` & `e8rm13_pack_cuda.cu`, multi-split bit-exact **`carve_moe_gguf.py`**, XTML agentic trace collector **`collect_kimi_xtml_agentic_trace.py`**, `GeoTier-VRAMCache`, `GeoTier-2TierCache` (`crf_admit` + Zero-Copy `CUDA_Host` + `2 MiB` blocks), `GeoTier-LookaheadPrefetch`, `GeoTier-CacheConsensus`, `GeoTier-TargetMass`, `GeoTier-HotPin v2`, and `GeoTier-IoUring`.
 - `upstream_pr/` — Standalone single-file `ggml-org/llama.cpp` PR #1 patch (`geotier_2tier_cache_upstream.patch`) and benchmarks.
 - `benchmarks/` — Reproducible benchmark scripts and verified JSON logs (164 HumanEval, 100 GSM8K, bare-metal NVMe sweeps, live 2.8T Kimi Blackwell / 5090 / Mac Studio runs).
-- `paper/` — Full 25-page **`v12.3`** technical report (`geotier_e8g2_paper.pdf` + LaTeX source & figures; [Zenodo v12.3](https://doi.org/10.5281/zenodo.25502027), [Concept DOI](https://doi.org/10.5281/zenodo.25259531)).
+- `paper/` — Full **`v13.5`** technical report (`geotier_e8g2_paper.pdf` + LaTeX source & figures; [Zenodo Concept DOI](https://doi.org/10.5281/zenodo.25259531)).
 
 ---
 
