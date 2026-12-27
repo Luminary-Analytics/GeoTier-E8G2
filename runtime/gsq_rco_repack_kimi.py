@@ -144,6 +144,7 @@ def candidate_formats_for_tensor(
     dims: tuple[int, ...],
     *,
     allow_shexp_gsq: bool = True,
+    min_shexp_fmt: str = "e8g2",
     allow_requant_e8: bool = False,
     include_experts: bool = False,
 ) -> list[str] | None:
@@ -174,10 +175,12 @@ def candidate_formats_for_tensor(
     if ttype == GGML_TYPE_Q8_0 and (cols % 32 == 0):
         if any(k in name for k in ("attn_", "kda_", "dsa_", "ssm_", "wk_", "wv_", "wq_", "wo_")):
             return ["e8rm13", "e8g2", "q4_0", "q8_0"] if (cols % 256 == 0) else ["q4_0", "q8_0"]
-    # Q4_0 Shared Experts & latent MoE projections -> keep Q4_0 OR compress via GSQ-E8G2/E8RM13 ONLY if RCO approves!
+    # Q4_0 Shared Experts & latent MoE projections -> keep Q4_0 OR compress via GSQ-E8G2 (default empirical floor)
+    # or GSQ-E8RM13 ONLY when explicitly requested via --min-shexp-fmt e8rm13.
+    # Live 2.8T Kimi proof: capping shexp at GSQ-E8G2 holds PPL ~2.33 (-4.2 GiB VRAM), whereas 69/92 gate_shexp -> E8RM13 jumps to 3.06!
     if allow_shexp_gsq and ttype == GGML_TYPE_Q4_0 and (cols % 256 == 0):
         if "_shexp.weight" in name or "ffn_routed_" in name:
-            return ["e8rm13", "e8g2", "q4_0"]
+            return ["e8rm13", "e8g2", "q4_0"] if min_shexp_fmt == "e8rm13" else ["e8g2", "q4_0"]
     # E8G2 attention: keep untouched by default (zero double-quant!), unlock ONLY with real Hessians + flag.
     # Live Kimi-K3.1-Pro proof: NEVER drop KDA attention below E8RM13 (1-bit E8M_CLIFFS breaks 4-way g*q*k*v)!
     if allow_requant_e8 and ttype == GGML_TYPE_E8G2 and (cols % 256 == 0):
@@ -400,6 +403,7 @@ def plan_gsq_rco(
     device_str: str = "auto",
     probe_steps: int = 80,
     allow_shexp_gsq: bool = True,
+    min_shexp_fmt: str = "e8g2",
     allow_requant_e8: bool = False,
     include_experts: bool = False,
 ) -> dict[str, Any]:
@@ -431,6 +435,7 @@ def plan_gsq_rco(
                 cands = candidate_formats_for_tensor(
                     name, tt, dims,
                     allow_shexp_gsq=allow_shexp_gsq,
+                    min_shexp_fmt=min_shexp_fmt,
                     allow_requant_e8=allow_requant_e8,
                     include_experts=include_experts,
                 )
@@ -945,6 +950,7 @@ def main() -> None:
     p_plan.add_argument("--budget-gb", type=float, required=True)
     p_plan.add_argument("--hessian-dir", type=Path, default=None)
     p_plan.add_argument("--probe-steps", type=int, default=80)
+    p_plan.add_argument("--min-shexp-fmt", choices=("e8g2", "e8rm13"), default="e8g2", help="Precision floor for Q4_0 shexp/ffn_routed spine tensors (default: e8g2 per live 2.8T Kimi PPL law)")
     p_plan.add_argument("--allow-requant-e8", action="store_true")
     p_plan.add_argument("--include-experts", action="store_true", help="Also allow per-layer RCO mixed-bit routed experts (coupled gate+up_exps -> E8M_CLIFFS/E8RM13)")
     p_plan.add_argument("-o", "--out", type=Path, required=True)
@@ -966,6 +972,7 @@ def main() -> None:
             args.budget_gb,
             hessian_dir=args.hessian_dir,
             probe_steps=args.probe_steps,
+            min_shexp_fmt=args.min_shexp_fmt,
             allow_requant_e8=args.allow_requant_e8,
             include_experts=args.include_experts,
         )
