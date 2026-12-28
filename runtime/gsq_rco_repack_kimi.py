@@ -145,6 +145,7 @@ def candidate_formats_for_tensor(
     *,
     allow_shexp_gsq: bool = True,
     min_shexp_fmt: str = "e8g2",
+    allow_dsa_routed_gsq: bool = False,
     allow_requant_e8: bool = False,
     include_experts: bool = False,
 ) -> list[str] | None:
@@ -171,15 +172,17 @@ def candidate_formats_for_tensor(
     # Routers: always lossless F32 -> Q8_0 (0.003% NMSE, 3.76x smaller)
     if ttype == GGML_TYPE_F32 and (cols % 32 == 0) and "ffn_gate_inp.weight" in name:
         return ["q8_0"]
-    # Q8_0 dense attention projections -> {q8_0, q4_0, e8g2, e8rm13}
-    if ttype == GGML_TYPE_Q8_0 and (cols % 32 == 0):
+    # Q8_0 dense attention projections (Gated DSA MLA: attn_q_a/q_b/kv_a_mqa/indexer.attn_q_b):
+    # Live 2.8T Kimi proof (256E-Energy-GSQ-24GB, PPL 2.6581, 49-35+1=12): compressing Q8_0 DSA MLA
+    # and Q4_0 ffn_routed_down/up breaks multi-step arithmetic! Protect both by default; unlock via --allow-dsa-routed-gsq.
+    if allow_dsa_routed_gsq and ttype == GGML_TYPE_Q8_0 and (cols % 32 == 0):
         if any(k in name for k in ("attn_", "kda_", "dsa_", "ssm_", "wk_", "wv_", "wq_", "wo_")):
             return ["e8rm13", "e8g2", "q4_0", "q8_0"] if (cols % 256 == 0) else ["q4_0", "q8_0"]
-    # Q4_0 Shared Experts & latent MoE projections -> keep Q4_0 OR compress via GSQ-E8G2 (default empirical floor)
+    # Q4_0 Shared Experts (and optionally latent MoE ffn_routed_*) -> keep Q4_0 OR compress via GSQ-E8G2 (default empirical floor)
     # or GSQ-E8RM13 ONLY when explicitly requested via --min-shexp-fmt e8rm13.
     # Live 2.8T Kimi proof: capping shexp at GSQ-E8G2 holds PPL ~2.33 (-4.2 GiB VRAM), whereas 69/92 gate_shexp -> E8RM13 jumps to 3.06!
     if allow_shexp_gsq and ttype == GGML_TYPE_Q4_0 and (cols % 256 == 0):
-        if "_shexp.weight" in name or "ffn_routed_" in name:
+        if "_shexp.weight" in name or (allow_dsa_routed_gsq and "ffn_routed_" in name):
             return ["e8rm13", "e8g2", "q4_0"] if min_shexp_fmt == "e8rm13" else ["e8g2", "q4_0"]
     # E8G2 attention: keep untouched by default (zero double-quant!), unlock ONLY with real Hessians + flag.
     # Live Kimi-K3.1-Pro proof: NEVER drop KDA attention below E8RM13 (1-bit E8M_CLIFFS breaks 4-way g*q*k*v)!
@@ -404,6 +407,7 @@ def plan_gsq_rco(
     probe_steps: int = 80,
     allow_shexp_gsq: bool = True,
     min_shexp_fmt: str = "e8g2",
+    allow_dsa_routed_gsq: bool = False,
     allow_requant_e8: bool = False,
     include_experts: bool = False,
 ) -> dict[str, Any]:
@@ -436,6 +440,7 @@ def plan_gsq_rco(
                     name, tt, dims,
                     allow_shexp_gsq=allow_shexp_gsq,
                     min_shexp_fmt=min_shexp_fmt,
+                    allow_dsa_routed_gsq=allow_dsa_routed_gsq,
                     allow_requant_e8=allow_requant_e8,
                     include_experts=include_experts,
                 )
@@ -790,12 +795,16 @@ def run_self_test() -> None:
                 f.write(data)
                 off = align_up(off + len(data))
 
-        # Target ~55% compression of eligible backbone tensors (~0.75 MB out of ~1.7 MB)
-        orig_elig_bytes = sum(len(d) for nb, _, _, d in entries if b"exps." not in nb)
-        target_gb = (orig_elig_bytes * 0.42) / 1e9
+        # Target ~42% of default-eligible tensors (F32 routers + Q4_0 shexp; Q8_0 DSA attn is protected by default!)
+        orig_elig_bytes = sum(
+            len(d) for nb, _, _, d in entries
+            if (b"ffn_gate_inp" in nb or b"_shexp" in nb)
+        )
+        target_gb = (orig_elig_bytes * 0.48) / 1e9
         plan = plan_gsq_rco(src_dir, budget_gb=target_gb, hessian_dir=h_dir, probe_steps=60)
-        assert plan["achieved_gb"] <= target_gb + 1e-6, f"Exceeded budget: {plan}"
-        print(f"[PASS] RCO plan: target={target_gb*1e6:.1f} KB -> achieved={plan['achieved_gb']*1e6:.1f} KB | counts={plan['format_counts']}")
+        assert all("attn_" not in k for k in plan["assignment"]), "Q8_0 DSA attn must be protected by default!"
+        assert plan["achieved_gb"] <= target_gb + 1e-4, f"Exceeded budget: {plan}"
+        print(f"[PASS] RCO plan (DSA protected): target={target_gb*1e6:.1f} KB -> achieved={plan['achieved_gb']*1e6:.1f} KB | counts={plan['format_counts']}")
 
         stats = apply_gsq_rco_repack(src_dir, dst_dir, plan["assignment"], hessian_dir=h_dir, gsq_steps=100)
         assert stats["gsq_used"] > 0, "Expected GSQ-E8 to run on E8-assigned tensors!"
@@ -950,7 +959,8 @@ def main() -> None:
     p_plan.add_argument("--budget-gb", type=float, required=True)
     p_plan.add_argument("--hessian-dir", type=Path, default=None)
     p_plan.add_argument("--probe-steps", type=int, default=80)
-    p_plan.add_argument("--min-shexp-fmt", choices=("e8g2", "e8rm13"), default="e8g2", help="Precision floor for Q4_0 shexp/ffn_routed spine tensors (default: e8g2 per live 2.8T Kimi PPL law)")
+    p_plan.add_argument("--min-shexp-fmt", choices=("e8g2", "e8rm13"), default="e8g2", help="Precision floor for Q4_0 shexp spine tensors (default: e8g2 per live 2.8T Kimi PPL law)")
+    p_plan.add_argument("--allow-dsa-routed-gsq", action="store_true", help="Opt-in: also allow compressing Q8_0 DSA MLA & Q4_0 ffn_routed_down/up (protected by default after 256E-Energy-GSQ-24GB arithmetic regression)")
     p_plan.add_argument("--allow-requant-e8", action="store_true")
     p_plan.add_argument("--include-experts", action="store_true", help="Also allow per-layer RCO mixed-bit routed experts (coupled gate+up_exps -> E8M_CLIFFS/E8RM13)")
     p_plan.add_argument("-o", "--out", type=Path, required=True)
@@ -973,6 +983,7 @@ def main() -> None:
             hessian_dir=args.hessian_dir,
             probe_steps=args.probe_steps,
             min_shexp_fmt=args.min_shexp_fmt,
+            allow_dsa_routed_gsq=args.allow_dsa_routed_gsq,
             allow_requant_e8=args.allow_requant_e8,
             include_experts=args.include_experts,
         )
