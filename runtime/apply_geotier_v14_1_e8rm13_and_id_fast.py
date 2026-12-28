@@ -533,9 +533,16 @@ static __global__ void mul_mat_vec_e8rm13_id_fast_kernel(
     }
 }
 
-// GGML_CUDA_E8RM13_FAST=0: use mul_mat_vec_e8rm13_rotated_kernel as before (bit-identical, for comparison)
+// GGML_CUDA_E8RM13_FAST=0: use mul_mat_vec_e8rm13_rotated_kernel for plain MUL_MAT (bit-identical, for comparison).
+// GGML_CUDA_E8RM13_ID_FAST=1: opt-in to mul_mat_vec_e8rm13_id_fast_kernel for MUL_MAT_ID (default off: on sm_120
+// small K=1024/2048 expert shapes, rotate-once is 1.05x-1.15x faster due to s_sgn4 shared-memory bank conflicts).
 static bool e8rm13_fast() {
     static const bool on = [] { const char * v = getenv("GGML_CUDA_E8RM13_FAST"); return !v || atoi(v) != 0; }();
+    return on;
+}
+
+static bool e8rm13_id_fast() {
+    static const bool on = [] { const char * v = getenv("GGML_CUDA_E8RM13_ID_FAST"); return v && atoi(v) != 0; }();
     return on;
 }
 """
@@ -868,7 +875,7 @@ static void launch_mul_mat_vec_e8rm13_rotated(""",
     constexpr int rows_per_block = NT / 32 * (HAS_GATE ? 2 : 4);
     const unsigned grid_x = (unsigned) ((ne01 + rows_per_block - 1) / rows_per_block);
     if (ids != nullptr) {
-        if (e8rm13_fast()) {
+        if (e8rm13_id_fast()) {
             constexpr int NR0_ID = HAS_GATE ? 4 : 7;
             const unsigned grid_x_fast = (unsigned) ((ne01 + NT / 32 * NR0_ID - 1) / (NT / 32 * NR0_ID));
             mul_mat_vec_e8rm13_id_fast_kernel<dst_t, HAS_GATE, NR0_ID, true, true><<<dim3(grid_x_fast, (unsigned) dst->ne[1], (unsigned) dst->ne[2]), NT, 0, stream>>>(

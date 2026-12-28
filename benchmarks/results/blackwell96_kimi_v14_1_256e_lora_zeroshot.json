@@ -1,0 +1,52 @@
+{
+  "lora": "/workspace/models/kimi_coder/GeoField-Kimi-v1-Universal-LoRA.gguf",
+  "tasks": [
+    {
+      "id": "math_algebra_canary",
+      "passed": false,
+      "got": "22",
+      "expected": "15",
+      "wall_s": 29.6,
+      "content": "1. Solve for \\(x\\):\n   \\[\n   3x + 7 = 28\n   \\]\n   \\[\n   3x = 28 - 7 = 21\n   \\]\n   \\[\n   x = 21 \\div 3 = 7\n   \\]\n\n2. Substitute \\(x = 7\\) into \\(x^2 - 5x + 1\\):\n   \\[\n   7^2 - 5(7) + 1 = 49 - 35 + 1 = 22\n   \\]\n\nANSWER: 22"
+    },
+    {
+      "id": "math_increasing_4digit",
+      "passed": true,
+      "got": "126",
+      "expected": "126",
+      "wall_s": 117.1,
+      "content": "A strictly increasing 4-digit number uses 4 different digits from 1 to 9, with its digits arranged in increasing order. Each such number corresponds to a 4-digit subset of \\(\\{1,2,\\ldots,9}\\).\n\n\\[\n\\binom{9}{4}=\\binom{9}{4!}=126\n\\]\n\nANSWER: 126"
+    },
+    {
+      "id": "py_interval_subtract",
+      "passed": true,
+      "wall_s": 178.6,
+      "detail": "PASS"
+    },
+    {
+      "id": "py_weighted_grid_dijkstra",
+      "passed": true,
+      "wall_s": 135.1,
+      "detail": "PASS"
+    },
+    {
+      "id": "tool_parallel_read",
+      "passed": false,
+      "wall_s": 50.4,
+      "paths": [
+        "src/a.py"
+      ]
+    },
+    {
+      "id": "tool_multiturn_fix",
+      "passed": true,
+      "wall_s": 41.0,
+      "detail": "return sum(nums) / len(nums)"
+    }
+  ],
+  "leaked_xtml": 0,
+  "load_s": 58.69,
+  "vram_mib": 89263,
+  "passed": 4,
+  "total": 6
+}
