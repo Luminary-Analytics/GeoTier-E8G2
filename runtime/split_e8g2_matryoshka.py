@@ -650,6 +650,26 @@ def _stream_split_e8rm13_tensor(
 # High-level GGUF split / recombine commands
 # ---------------------------------------------------------------------------
 
+SPLIT_SHARD_RE = re.compile(r"^(.*)(-\d{5}-of-\d{5})$")
+
+
+def _matryoshka_out_names(stem: str) -> tuple[str, str, str]:
+    """Preserve `-XXXXX-of-YYYYY.gguf` suffix for multi-split GGUFs so llama.cpp auto-discovers all shards!"""
+    m = SPLIT_SHARD_RE.match(stem)
+    if m:
+        prefix, split_sfx = m.group(1), m.group(2)
+        return (
+            f"{prefix}-e8m_cliffs{split_sfx}.gguf",
+            f"{prefix}-e8m_delta{split_sfx}.gguf",
+            f"{prefix}-matryoshka{split_sfx}.json",
+        )
+    return (
+        f"{stem}.e8m_cliffs.gguf",
+        f"{stem}.e8m_delta.gguf",
+        f"{stem}.matryoshka.json",
+    )
+
+
 def split_gguf_file(
     src_path: Path,
     out_dir: Path,
@@ -657,14 +677,14 @@ def split_gguf_file(
     all_e8g2: bool = False,
     from_e8rm13: bool = False,
 ) -> dict:
-    """Split a GGUF file containing E8G2 (or E8RM13 with from_e8rm13=True) tensors into .e8m_cliffs.gguf + .e8m_delta.gguf."""
+    """Split a GGUF file containing E8G2 (or E8RM13 with from_e8rm13=True) tensors into CliffsNotes + Delta GGUFs."""
     t0 = time.perf_counter()
     meta = parse_gguf_header(src_path)
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = src_path.stem
-    cliffs_path = out_dir / f"{stem}.e8m_cliffs.gguf"
-    delta_path = out_dir / f"{stem}.e8m_delta.gguf"
-    manifest_path = out_dir / f"{stem}.matryoshka.json"
+    c_name, d_name, m_name = _matryoshka_out_names(src_path.stem)
+    cliffs_path = out_dir / c_name
+    delta_path = out_dir / d_name
+    manifest_path = out_dir / m_name
 
     split_types: dict[str, int] = {}
     cliffs_tensors: list[GGUFTensorInfo] = []
@@ -952,6 +972,11 @@ def run_self_test() -> None:
             f"[PASS] Zero-FWHT E8RM13 -> Matryoshka-E8 transcoder: {n_rm} blocks | "
             f"cosine={cos_rm:.6f} | rel_L2={rel_l2:.5f} | RHT sign agreement={sign_agree*100:.4f}%"
         )
+        # Verify multi-split shard naming preserves `-00001-of-00016.gguf` suffix for llama.cpp!
+        c_n, d_n, _ = _matryoshka_out_names("Kimi-K3.1-Pro-E8G2-00001-of-00016")
+        assert c_n == "Kimi-K3.1-Pro-E8G2-e8m_cliffs-00001-of-00016.gguf", c_n
+        assert d_n == "Kimi-K3.1-Pro-E8G2-e8m_delta-00001-of-00016.gguf", d_n
+        print("[PASS] Multi-split output naming preserves -XXXXX-of-YYYYY.gguf suffix.")
     print("=== ALL MATRYOSHKA-E8 SELF-TESTS PASSED ===")
 
 

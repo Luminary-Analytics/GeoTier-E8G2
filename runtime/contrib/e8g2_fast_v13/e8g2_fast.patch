@@ -1,0 +1,230 @@
+diff --git a/ggml/src/ggml-cuda/e8g2.cu b/ggml/src/ggml-cuda/e8g2.cu
+index 21ef102..d723d1a 100644
+--- a/ggml/src/ggml-cuda/e8g2.cu
++++ b/ggml/src/ggml-cuda/e8g2.cu
+@@ -577,6 +577,134 @@ static __global__ void mul_mat_vec_e8g2_rotated_kernel(
+     }
+ }
+ 
++// mul_mat_vec_e8g2_rotated_kernel for MUL_MAT without gate, rewritten for speed. The same sums in the same order, so the same bits:
++// per row and lane acc = fma chain over the 8 weights from 0, sum = fma(d/16, acc, sum) over the blocks, then the 5 shuffle additions.
++// NR0 rows per warp. AHEAD: the codes and scales of the next block are loaded before the current block is computed.
++// PAIRS: two blocks per turn of the loop (less address arithmetic, more registers).
++// Sign bits with one multiplication per pair of weights: bit 8+2p of the code goes to bit 15, bit 9+2p to bit 31. The index bits
++// are cleared first, so the two shifted copies do not overlap and the product has no carries.
++template <typename dst_t, int NCOLS, int NR0, bool AHEAD, bool PAIRS>
++static __global__ void mul_mat_vec_e8g2_rotated_fast_kernel(
++        const char * __restrict__ src0, const float * __restrict__ src1_rot, char * __restrict__ dst,
++        const int64_t ne00, const int64_t ne01, const size_t nb01, const size_t nb02, const size_t nb03,
++        const int64_t ne12, const size_t nb1, const size_t nb2, const size_t nb3, const int64_t r2, const int64_t r3) {
++    const int     lane      = threadIdx.x & 31;
++    const int64_t first_row = ((int64_t) blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5)) * NR0;
++
++    __shared__ uint16_t s_cb[256 * 8];
++    for (int i = threadIdx.x; i < 256; i += blockDim.x) {
++        ((uint4 *) s_cb)[i] = ((const uint4 *) d_e8g2_cb_f16)[i];
++    }
++    __syncthreads();
++    if (first_row >= ne01) {
++        return;
++    }
++
++    const int64_t im  = blockIdx.z;
++    const int64_t i12 = im % ne12;
++    const int64_t i13 = im / ne12;
++    const char  * w_base = src0 + (i12 / r2) * nb02 + (i13 / r3) * nb03;
++    const float * xp     = src1_rot + im * NCOLS * ne00 + lane * 8;
++
++    const block_e8g2 * row[NR0];
++    #pragma unroll
++    for (int r = 0; r < NR0; ++r) {
++        const int64_t rr = first_row + r < ne01 ? first_row + r : ne01 - 1;
++        row[r] = (const block_e8g2 *) (w_base + (size_t) rr * nb01);
++    }
++
++    float    sum[NCOLS][NR0] = {};
++    uint32_t code_n[NR0];
++    half     d_n[NR0];
++    if constexpr (AHEAD) {
++        #pragma unroll
++        for (int r = 0; r < NR0; ++r) {
++            code_n[r] = row[r]->qs[lane];
++            d_n[r]    = row[r]->d;
++        }
++    }
++    auto block = [&](const int ib, const bool load_next) {
++        float w[NR0][8];
++        float d[NR0];
++        #pragma unroll
++        for (int r = 0; r < NR0; ++r) {
++            uint32_t code;
++            if constexpr (AHEAD) {
++                code = code_n[r];
++                d[r] = __half2float(d_n[r]) * 0.0625f;
++                if (load_next) {
++                    code_n[r] = row[r][ib + 1].qs[lane];
++                    d_n[r]    = row[r][ib + 1].d;
++                }
++            } else {
++                code = row[r][ib].qs[lane];
++                d[r] = __half2float(row[r][ib].d) * 0.0625f;
++            }
++            const uint32_t sgn = code & 0xFF00u;
++            const uint4    cw  = ((const uint4 *) s_cb)[code & 0xFFu];
++            const uint32_t words[4] = { cw.x, cw.y, cw.z, cw.w };
++            #pragma unroll
++            for (int p = 0; p < 4; ++p) {
++                const uint32_t xw = words[p] ^ ((sgn * ((1u << (7 - 2 * p)) | (1u << (22 - 2 * p)))) & 0x80008000u);
++                const float2 f2 = __half22float2(*reinterpret_cast<const half2 *>(&xw));
++                w[r][2 * p + 0] = f2.x;
++                w[r][2 * p + 1] = f2.y;
++            }
++        }
++        #pragma unroll
++        for (int c = 0; c < NCOLS; ++c) {
++            const float4 * xq = (const float4 *) (xp + c * ne00 + (int64_t) ib * QK_E8G2);
++            const float4 a = xq[0];
++            const float4 b = xq[1];
++            const float x[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
++            #pragma unroll
++            for (int r = 0; r < NR0; ++r) {
++                float acc = 0.0f;
++                #pragma unroll
++                for (int j = 0; j < 8; ++j) {
++                    acc = fmaf(w[r][j], x[j], acc);
++                }
++                sum[c][r] = fmaf(d[r], acc, sum[c][r]);
++            }
++        }
++    };
++    const int nb = (int) (ne00 / QK_E8G2);
++    int ib = 0;
++    if constexpr (PAIRS) {
++        for (; ib + 2 < nb; ib += 2) {
++            block(ib, true);
++            block(ib + 1, true);
++        }
++    }
++    for (; ib < nb - 1; ++ib) {
++        block(ib, true);
++    }
++    block(nb - 1, false);
++
++    dst += i12 * nb2 + i13 * nb3;
++    #pragma unroll
++    for (int c = 0; c < NCOLS; ++c) {
++        dst_t * out = (dst_t *) (dst + (size_t) c * nb1);
++        #pragma unroll
++        for (int r = 0; r < NR0; ++r) {
++            float tot = sum[c][r];
++            #pragma unroll
++            for (int mask = 16; mask >= 1; mask >>= 1) {
++                tot += __shfl_xor_sync(0xFFFFFFFFu, tot, mask);
++            }
++            if (lane == 0 && first_row + r < ne01) {
++                out[first_row + r] = e8g2_cast_out<dst_t>(tot);
++            }
++        }
++    }
++}
++
++// GGML_CUDA_E8G2_FAST=0: MUL_MAT without gate uses mul_mat_vec_e8g2_rotated_kernel as before (same results, for comparison)
++static bool e8g2_fast() {
++    static const bool on = [] { const char * v = getenv("GGML_CUDA_E8G2_FAST"); return !v || atoi(v) != 0; }();
++    return on;
++}
++
+ template <typename src1_t, typename dst_t, bool HAS_GATE>
+ static void launch_mul_mat_vec_e8g2_rotated(
+         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src0_gate,
+@@ -592,6 +720,30 @@ static void launch_mul_mat_vec_e8g2_rotated(
+     rotate_src1_e8g2_kernel<src1_t><<<dim3((unsigned) ((ne00 / 8 + NT - 1) / NT), (unsigned) ncols, (unsigned) nmat), NT, 0, stream>>>(
+         (const char *) src1->data, xr.get(), ne00, ncols, src1->ne[2], src1->nb[1], src1->nb[2], src1->nb[3]);
+ 
++    if constexpr (!HAS_GATE) {
++        if (ids == nullptr && e8g2_fast()) {
++            // rows per warp, load ahead and blocks in pairs for each number of columns: the fastest of 32 combinations
++            // on an RTX 3090 for 4 x 7168 -> 12288 plus 1 x 12288 -> 7168 (the attention of Kimi-K3.1-Pro).
++            // Any entry gives the same bits.
++#define LAUNCH_FAST(N, NR0, AHEAD, PAIRS) case N: mul_mat_vec_e8g2_rotated_fast_kernel<dst_t, N, NR0, AHEAD, PAIRS> \
++            <<<dim3((unsigned) ((ne01 + NT / 32 * (NR0) - 1) / (NT / 32 * (NR0))), 1, (unsigned) nmat), NT, 0, stream>>>( \
++            (const char *) src0->data, xr.get(), (char *) dst->data, ne00, ne01, src0->nb[1], src0->nb[2], src0->nb[3], \
++            src1->ne[2], dst->nb[1], dst->nb[2], dst->nb[3], src1->ne[2] / src0->ne[2], src1->ne[3] / src0->ne[3]); break
++            switch (ncols) {
++                LAUNCH_FAST(1, 7, true,  true);
++                LAUNCH_FAST(2, 5, false, false);
++                LAUNCH_FAST(3, 7, false, false);
++                LAUNCH_FAST(4, 7, true,  false);
++                LAUNCH_FAST(5, 7, true,  true);
++                LAUNCH_FAST(6, 7, true,  false);
++                LAUNCH_FAST(7, 6, true,  true);
++                LAUNCH_FAST(8, 6, false, true);
++                default: GGML_ABORT("e8g2 mmvq ncols out of range");
++            }
++#undef LAUNCH_FAST
++            return;
++        }
++    }
+     constexpr int rows_per_block = NT / 32 * (HAS_GATE ? 2 : 4);
+     const unsigned grid_x = (unsigned) ((ne01 + rows_per_block - 1) / rows_per_block);
+     const char * gate = HAS_GATE ? (const char *) src0_gate->data : nullptr;
+diff --git a/tests/test-e8g2-rotate-once.cpp b/tests/test-e8g2-rotate-once.cpp
+index 9bd0fa8..91f22f2 100644
+--- a/tests/test-e8g2-rotate-once.cpp
++++ b/tests/test-e8g2-rotate-once.cpp
+@@ -1,8 +1,9 @@
+ // test-e8g2-rotate-once.cpp -- the small-batch E8G2 kernels on CUDA (up to 8 columns, or 128 tokens with MUL_MAT_ID): the version that
+-// rotates src1 once must give the same BITS as the one that rotates it for every pair of rows (GGML_CUDA_E8G2_ROTATE_ONCE=0).
++// rotates src1 once must give the same BITS as the one that rotates it for every pair of rows (GGML_CUDA_E8G2_ROTATE_ONCE=0), and
++// so must the fast kernel for MUL_MAT without gate (GGML_CUDA_E8G2_FAST=0 = the kernel as before).
+ // Also compared with the CPU backend (NMSE <= 5e-4, the bar of test-backend-ops), and timed.
+ //
+-// The program runs itself once per setting, because the switch is read only once per process. Exit code 1 on any difference.
++// The program runs itself once per setting, because the switches are read only once per process. Exit code 1 on any difference.
+ //
+ // Build (in the fork tree, after its normal CUDA build; not registered in tests/CMakeLists.txt):
+ //   g++ -O2 -std=c++17 -I ggml/include tests/test-e8g2-rotate-once.cpp -o build/bin/test-e8g2-rotate-once
+@@ -183,12 +184,15 @@ int main(int argc, char ** argv) {
+     if (argc == 2) {
+         return child(argv[1]);
+     }
+-    std::vector<std::string> lines[2];
+-    std::vector<char>        bits[2];
++    // 0: src1 rotated for every pair of rows; 1: rotated once, the kernel as before; 2: rotated once, the fast kernel for MUL_MAT without gate
++    const char * names[3] = { "rotate per pair", "rotate once", "fast" };
++    std::vector<std::string> lines[3];
++    std::vector<char>        bits[3];
+     int rc = 0;
+-    for (int v = 0; v < 2; ++v) {
++    for (int v = 0; v < 3; ++v) {
+         setenv("GGML_CUDA_E8G2_ROTATE_ONCE", v ? "1" : "0", 1);
+-        const std::string path = std::string("rotate-once-") + (v ? "1" : "0") + ".bin";
++        setenv("GGML_CUDA_E8G2_FAST", v == 2 ? "1" : "0", 1);
++        const std::string path = std::string("rotate-once-") + std::to_string(v) + ".bin";
+         FILE * p = popen((std::string("\"") + argv[0] + "\" " + path).c_str(), "r");
+         char line[512];
+         while (p && fgets(line, sizeof(line), p)) {
+@@ -206,12 +210,17 @@ int main(int argc, char ** argv) {
+         remove(path.c_str());
+     }
+     const size_t want = shapes().size();
+-    for (size_t i = 0; i < lines[0].size() && i < lines[1].size(); ++i) {
++    for (size_t i = 0; i < lines[0].size() && i < lines[1].size() && i < lines[2].size(); ++i) {
+         const auto cut = [](const std::string & s) { return s.find('|'); };
+-        const double t0 = atof(lines[0][i].c_str() + cut(lines[0][i]) + 1), t1 = atof(lines[1][i].c_str() + cut(lines[1][i]) + 1);
+-        printf("%-68s before %8.1f us, now %8.1f us, %5.2fx as fast  %s", lines[1][i].substr(0, cut(lines[1][i])).c_str(), t0, t1, t0/t1, lines[1][i].substr(lines[1][i].find("NMSE")).c_str());
++        double t[3];
++        for (int v = 0; v < 3; ++v) {
++            t[v] = atof(lines[v][i].c_str() + cut(lines[v][i]) + 1);
++        }
++        printf("%-68s %s %8.1f us, %s %8.1f us, %s %8.1f us, %5.2fx as fast as rotate once  %s", lines[2][i].substr(0, cut(lines[2][i])).c_str(),
++                names[0], t[0], names[1], t[1], names[2], t[2], t[1]/t[2], lines[2][i].substr(lines[2][i].find("NMSE")).c_str());
+     }
+-    const bool same = !bits[0].empty() && bits[0] == bits[1];
+-    printf("%zu of %zu cases ran; results %s (%zu values); compared with the CPU: %s\n", lines[1].size(), want, same ? "BIT-IDENTICAL" : "DIFFER", bits[1].size()/sizeof(float), rc ? "FAIL" : "ok");
+-    return !same || rc || lines[0].size() != want || lines[1].size() != want;
++    const bool same = !bits[0].empty() && bits[0] == bits[1] && bits[1] == bits[2];
++    printf("%zu of %zu cases ran; results of the three settings %s (%zu values); compared with the CPU: %s\n", lines[2].size(), want,
++            same ? "BIT-IDENTICAL" : "DIFFER", bits[2].size()/sizeof(float), rc ? "FAIL" : "ok");
++    return !same || rc || lines[0].size() != want || lines[1].size() != want || lines[2].size() != want;
+ }
