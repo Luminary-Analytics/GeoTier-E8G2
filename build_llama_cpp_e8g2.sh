@@ -108,7 +108,8 @@ for s in \
   apply_geotier_sticky_router.py \
   apply_e8m_cliffs_cuda_v13_3.py \
   apply_matryoshka_rank_split_v13_4.py \
-  apply_geotier_hessian_dump.py; do
+  apply_geotier_hessian_dump.py \
+  apply_geotier_v14_matryoshka_guards_and_prefetch.py; do
   if [[ -f "${RUNTIME_DIR}/${s}" ]]; then
     python3 "${RUNTIME_DIR}/${s}" "${OUT_DIR}"
   fi

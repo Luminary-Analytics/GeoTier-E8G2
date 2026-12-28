@@ -66,10 +66,10 @@ cmake --build llama-cpp-e8g2/build --target test-backend-ops -j 16
 ### Mode B: End-to-End `Matryoshka-E8` (`34 B` RAM CliffsNotes + `32 B` Optane DAX Deltas)
 First split any monolithic `E8G2` GGUF once (`0.0e+00` bit-exact):
 ```bash
-python3 torus_compress/ggml_e8g2/split_e8g2_matryoshka.py \
+python3 runtime/split_e8g2_matryoshka.py split \
   /mnt/pmem/Kimi-K3.1-Pro-E8G2-00001-of-00024.gguf \
-  --cliffs-out /dev/shm/kimi_cliffs/ \
-  --delta-out  /mnt/pmem/kimi_delta/
+  --out-dir /mnt/pmem/kimi_matryoshka/
+# (Writes *.e8m_cliffs.gguf and *.e8m_delta.gguf into --out-dir; move *.e8m_cliffs.gguf to /dev/shm/ if desired.)
 ```
 
 **B1 — With `DSpark` (`-51.5%` Optane delta traffic, bit-exact `66 B` `E8G2` MMQ verify):**
