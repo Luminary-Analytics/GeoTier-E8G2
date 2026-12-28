@@ -863,8 +863,13 @@ GGML_E8G2_CONST uint8_t ggml_e8g2_rht_bits[32] = {
     0x11u, 0xb7u, 0xf6u, 0x61u, 0xeeu, 0x0bu, 0x53u, 0xccu,
 };
 
+#ifdef __cplusplus
+static constexpr float ggml_e8g2_cb_i8_scale = 0.0210845228f;
+static constexpr int8_t ggml_e8g2_cb_i8[256][8] = {
+#else
 static const float ggml_e8g2_cb_i8_scale = 0.0210845228f;
 static const int8_t ggml_e8g2_cb_i8[256][8] = {
+#endif
     {  14,  21,  15,  19,  17,  16,  12,  13 },
     {  20,  18,  17,  15,  13,  14,  17,  47 },
     {  14,  18,  16,  16,  15,  16,  43,  17 },
