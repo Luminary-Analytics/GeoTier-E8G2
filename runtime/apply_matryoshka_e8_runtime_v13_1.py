@@ -89,11 +89,21 @@ MATRYOSHKA_DELTA_STORE_IMPL = r"""
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <malloc.h>
 #include <windows.h>
 #elif defined(__linux__) || defined(__APPLE__)
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
+
+#if defined(_MSC_VER)
+#define GEOTIER_RESTRICT __restrict
+#else
+#define GEOTIER_RESTRICT __restrict__
 #endif
 
 namespace {
@@ -135,9 +145,9 @@ matryoshka_chunk_tracker g_matryoshka_chunk_tr[256];
 // Bit-exact 34 B (block_e8m_cliffs) + 32 B (block_e8m_delta) -> 66 B (block_e8g2) recombination.
 // 0.0e+00 max absolute error vs monolithic E8G2: little-endian qs[g] = byte(2+2g)=idx[g], byte(3+2g)=sgn[g].
 static inline void matryoshka_recombine_blocks_e8g2(
-        const uint8_t * __restrict__ cliffs_bytes,
-        const uint8_t * __restrict__ delta_bytes,
-        uint8_t       * __restrict__ out_e8g2_bytes,
+        const uint8_t * GEOTIER_RESTRICT cliffs_bytes,
+        const uint8_t * GEOTIER_RESTRICT delta_bytes,
+        uint8_t       * GEOTIER_RESTRICT out_e8g2_bytes,
         size_t n_blocks) {
     for (size_t ib = 0; ib < n_blocks; ++ib) {
         const uint8_t * c = cliffs_bytes   + ib * MATRYOSHKA_CLIFFS_SZ;
